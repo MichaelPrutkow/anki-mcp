@@ -4,8 +4,9 @@ The plugin runs this file with whatever `python3` there is (it only needs the st
 newer). It then starts the server again with a Python that has the server's dependencies:
 
 1. uv, also where apps started from the Dock do not look (their PATH lacks Homebrew and ~/.local/bin).
-2. Otherwise the Python that Anki 25.07+ installs for itself: a venv in the plugin's data folder, filled once
-   from requirements.txt (pinned versions with hashes, prebuilt wheels only).
+2. Otherwise the Python that comes with Anki (inside the app since 26.05, installed by the launcher in 25.07 to
+   25.09): a venv on it in the plugin's data folder, filled once from requirements.txt (pinned versions with
+   hashes, prebuilt wheels only). Nothing is written into Anki's own folders.
 
 Everything but the MCP protocol goes to stderr: stdout belongs to Claude.
 """
@@ -26,7 +27,14 @@ UV_PLACES = [
     Path("/usr/local/bin/uv"),
     HOME / ".cargo/bin/uv",
 ]
+BUNDLED = "Anki.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3"
 ANKI_PYTHONS = [
+    # Anki 26.05 and newer carries its Python: the macOS app, the Linux install.sh (default and ~/.local prefix)
+    Path("/Applications") / BUNDLED,
+    HOME / "Applications" / BUNDLED,
+    Path("/usr/local/share/anki/python/bin/python3"),
+    HOME / ".local/share/anki/python/bin/python3",
+    # the launcher of Anki 25.07 to 25.09; updating Anki leaves this venv behind, so it comes last
     HOME / "Library/Application Support/AnkiProgramFiles/.venv/bin/python",
     Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "AnkiProgramFiles/.venv/bin/python",
 ]
@@ -44,24 +52,40 @@ def find_uv():
     return None
 
 
-def anki_venv(python: Path) -> Path:
-    """A venv on Anki's Python with the server's dependencies, made once per requirements.txt."""
+def anki_venv(python: Path, env: dict) -> Path:
+    """A venv on Anki's Python with the server's dependencies, made once per requirements.txt and Python."""
     venv = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or HOME / ".anki-mcp") / "venv"
     requirements = ROOT / "requirements.txt"
     installed = venv / "requirements.txt"
-    if installed.is_file() and filecmp.cmp(requirements, installed, shallow=False):
+    base = venv / "base-python"  # an Anki update can bring another Python, and the venv only links to it
+    wanted = str(python.resolve())
+    if (
+        installed.is_file()
+        and filecmp.cmp(requirements, installed, shallow=False)
+        and base.is_file()
+        and base.read_text() == wanted
+        and (venv / "bin/python").is_file()
+    ):
         return venv
     say(f"installing dependencies into {venv} (first start only)")
     shutil.rmtree(venv, ignore_errors=True)
-    pip = [str(venv / "bin/python"), "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
+    venv_python = str(venv / "bin/python")
+    pip = [venv_python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
     pip += ["--require-hashes", "--only-binary", ":all:", "-r", str(requirements)]
+    # pip is added in a step of its own: venv would run ensurepip with -I, which ignores PYTHONDONTWRITEBYTECODE
+    steps = [
+        [str(python), "-m", "venv", "--without-pip", str(venv)],
+        [venv_python, "-m", "ensurepip", "--default-pip"],
+        pip,
+    ]
     try:
-        subprocess.run([str(python), "-m", "venv", str(venv)], check=True, stdout=sys.stderr)
-        subprocess.run(pip, check=True, stdout=sys.stderr)
+        for step in steps:
+            subprocess.run(step, check=True, stdout=sys.stderr, env=env)
     except (OSError, subprocess.CalledProcessError):
         shutil.rmtree(venv, ignore_errors=True)
         say("could not install the dependencies with Anki's Python. Install uv instead.")
         sys.exit(1)
+    base.write_text(wanted)
     shutil.copyfile(requirements, installed)
     return venv
 
@@ -74,10 +98,12 @@ def start_again() -> None:
         os.execve(str(uv), args, env)
     for python in ANKI_PYTHONS:
         if python.is_file():
-            venv_python = anki_venv(python) / "bin/python"
+            # Python would put __pycache__ folders into Anki.app, which breaks the app's code signature
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            venv_python = anki_venv(python, env) / "bin/python"
             env["PYTHONPATH"] = str(ROOT / "src")
             os.execve(str(venv_python), [str(venv_python), str(ROOT / "server.py")], env)
-    say("found neither uv nor Anki's own Python. Install Anki 25.07 or newer, or uv.")
+    say("found neither uv nor Anki's own Python. Install uv, or Anki 25.07 or newer in its usual place.")
     sys.exit(1)
 
 
