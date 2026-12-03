@@ -25,11 +25,11 @@ the loop.
 
 > Unofficial. Not affiliated with Ankitects.
 
-*Both demos are from an older version, before picture support.*
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="Demo: Claude turns a lecture on Dijkstra's algorithm into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
+</p>
 
-https://github.com/user-attachments/assets/68d1f24f-7f6c-480d-aa16-c312484f873b
-
-https://github.com/user-attachments/assets/00ac5217-9e81-4b8c-8479-c9aa38729dc4
+<p align="center"><sub>Chat and card windows recreated and shortened. <a href="docs/demo.mp4">Full quality video</a></sub></p>
 
 ## What it does
 
