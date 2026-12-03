@@ -4,10 +4,7 @@
 
 <h1 align="center">Anki MCP</h1>
 
-<p align="center">
-  Anki cards with real pictures, written by Claude: graphs, PDF figures, plots and image occlusion,
-  straight into your collection.
-</p>
+<p align="center">Claude writes your Anki cards. With actual pictures. Straight into your collection.</p>
 
 <p align="center">
   <a href="https://github.com/MichaelPrutkow/anki-mcp/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/MichaelPrutkow/anki-mcp/actions/workflows/tests.yml/badge.svg"></a>
@@ -16,51 +13,44 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
 </p>
 
-When I ask Claude for an `.apkg` or a `.csv`, I get text-only cards. This plugin talks to Anki
-directly, so a card about a graph algorithm shows the graph and a card about a lecture figure shows
-the figure. It works from slides, PDFs, YouTube videos or whatever you paste in. Nothing lands in
-your collection until you say yes, unless you turn off approval and let it commit directly. That
-saves output tokens and lets you automate the whole thing, e.g. with scheduled tasks, no human in
-the loop.
-
-> Unofficial. Not affiliated with Ankitects.
-
 <p align="center">
   <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="Demo: Claude turns a lecture on Dijkstra's algorithm into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
 </p>
 
 <p align="center"><sub>Chat and card windows recreated and shortened. <a href="docs/demo.mp4">Full quality video</a></sub></p>
 
-## What it does
+I got tired of asking for an `.apkg` and getting a wall of text. So this talks to Anki directly: a card
+about a graph algorithm shows the graph, a card about a lecture figure shows the figure. Feed it slides,
+PDFs, YouTube videos or whatever you paste in.
 
-- **Pictures.** Graphs, trees and automata (Graphviz), figures cropped from your PDF, plots, and
-  image occlusion. Claude looks for spots where a picture makes the card better, like a diagram the
-  exam keeps asking about. If the slides already have a good one, it just crops that.
-- **Cards with rules.** One fact per card, no yes/no questions, lists become clozes. The wording
-  follows [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), so
-  the cards don't read like a chatbot.
-- **You approve everything.** Claude shows every card first. Change what you want, then it adds
-  them. Say "commit directly" to skip that. Where your client can show a dialog, like Claude Code,
-  the server asks you itself before cards go in and before anything with review history is
-  deleted. Tick "Don't ask again in this session" to stop it.
-- **Fixes cards you keep failing.** It ranks your cards by again rate, lapses, FSRS difficulty and
-  leeches, figures out why they fail and rewrites them. Review history stays.
-- **Whole courses.** `/anki:exam-prep` takes slides, exercise sheets and past exams and builds a
-  deck weighted by what the exams actually ask.
-- **Undo.** Every change gets a batch id, `undo` reverts it.
+> Unofficial. Not affiliated with Ankitects.
+
+## What you get
+
+- **Pictures.** Graphviz graphs, trees and automata, figures cropped from your PDF, plots, image
+  occlusion. If the slides already have a good one, it just crops that.
+- **Cards that aren't mush.** One fact per card, no yes/no questions, lists become clozes, no
+  [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing).
+- **You get the last word.** You see every card before it goes in. Clients with dialogs, like Claude
+  Code, also ask you directly. Don't care? Say "commit directly" and schedule the whole thing.
+- **Leech repair.** Finds the cards you keep failing, works out why and rewrites them. Review history
+  stays.
+- **Whole courses.** `/anki:exam-prep` turns slides, sheets and past exams into a deck weighted by what
+  actually gets asked.
+- **Card numbers**, if you want them. [More below](#card-numbers).
+- **Undo.** Every change gets a batch id.
 
 ## Setup
 
-You need macOS or Linux, Anki with [AnkiConnect](https://ankiweb.net/shared/info/2055492159)
-(code `2055492159`, restart Anki afterwards) and Claude Code or the Claude desktop app. Anki 25.07+
-needs nothing else. On older versions (23.10+) install [uv](https://docs.astral.sh/uv/).
-[Graphviz](https://graphviz.org/download/) is optional, only for graphs.
+You need:
 
-The plugin starts with `python3`. Linux has it. On macOS it comes with Apple's Command Line Tools:
-if `git` works in Terminal, you have them, otherwise run `xcode-select --install` once.
+- macOS or Linux
+- Anki with [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (add-on code `2055492159`, then restart)
+- Claude Code or the Claude desktop app
+- `python3`. On a Mac: if `git` works, you have it. Otherwise `xcode-select --install`.
 
-Add my marketplace, [`MichaelPrutkow/anki-mcp`](https://github.com/MichaelPrutkow/anki-mcp), and
-install the plugin from it.
+Installed Anki with its 25.07+ launcher? That's all. Otherwise (23.10+) add [uv](https://docs.astral.sh/uv/).
+[Graphviz](https://graphviz.org/download/) only if you want graphs.
 
 Claude Code:
 
@@ -71,15 +61,59 @@ Claude Code:
 
 Desktop app: *Customize → Plugins → Add → Add marketplace*, enter `MichaelPrutkow/anki-mcp`.
 
-Then say "check my Anki setup". The first start takes up to a minute while the dependencies
-download.
+Then say "check my Anki setup". The first start can take a minute.
 
-It's recommended to **back up your collection first** (*File → Export → Anki Collection Package*).
-This writes to your real collection.
+**Back up your collection first** (*File → Export → Anki Collection Package*). This writes to the real thing.
+
+## Usage
+
+Just ask:
+
+> Make flashcards from this lecture for my deck Analysis 2.
+
+Claude picks the skill. Slash commands force one.
+
+| Skill | For |
+| --- | --- |
+| `/anki:create-cards` | cards from any material |
+| `/anki:visuals` | graphs, PDF figures, plots, image occlusion |
+| `/anki:improve-cards` | fix weak cards, search, delete, undo |
+| `/anki:exam-prep` | a whole course into a prioritised deck (only runs when you type it) |
+| `/anki:check-setup` | is everything wired up? |
+
+## Card numbers
+
+You're on the train, a card annoys you, you don't want to type an essay on your phone.
+
+> Number the cards in my deck GBS.
+
+Every note gets a tiny grey `#37`. Later you just say "GBS 37 is too vague".
+
+- Counts per top-level deck, subdecks included. Off until you ask.
+- New cards from Claude get the next number by themselves.
+- Numbers never move. Delete a card and you get a gap, not a reshuffle.
+- Added cards by hand or duplicated one? "Number GBS again" fills in the blanks. Safe to repeat.
+- "Remove the numbers" does that.
+
+It's a bit of HTML at the end of the front (the header on image occlusion), so it syncs everywhere with
+no template hacking. On the reverse card of "Basic (and reversed card)" it only shows on the answer side.
+
+## Tools
+
+| Tool | |
+| --- | --- |
+| `overview`, `search_notes`, `stats` | read decks, notes, review stats |
+| `draft_add`, `draft_add_occlusion`, `draft_edit`, `draft_show` | build and review a draft |
+| `stage_image`, `pdf_figures`, `render_graph` | pictures |
+| `youtube_transcript` | transcript or outline of a video |
+| `draft_commit`, `update_notes`, `delete_notes`, `number_cards`, `math_css`, `undo`, `sync` | write |
+
+Only the last row touches your collection. It never deletes notes it didn't create, only opens images and
+PDFs (plus its own Markdown exports), and edits your own notes only when you ask for it or agree.
 
 ## Other MCP clients
 
-The server also works without the plugin (Cursor etc.). You get the tools, not the skills.
+Works without the plugin too (Cursor etc.). You get the tools, not the skills.
 
 ```bash
 git clone https://github.com/MichaelPrutkow/anki-mcp.git
@@ -99,62 +133,29 @@ cd anki-mcp && uv sync --no-dev
 
 ## Settings
 
-None needed. If AnkiConnect listens on another address than `http://127.0.0.1:8765`, set the
-environment variable `ANKI_CONNECT_URL`. An `apiKey` in AnkiConnect's config is not supported: leave it
-empty.
-
-## Usage
-
-> Make flashcards from this lecture for my deck Analysis 2.
-
-| Skill | For |
-| --- | --- |
-| `/anki:create-cards` | cards from any material |
-| `/anki:visuals` | graphs, PDF figures, plots, image occlusion |
-| `/anki:improve-cards` | find and fix weak cards, search, delete, undo |
-| `/anki:exam-prep` | a whole course into a prioritised deck |
-| `/anki:check-setup` | check Anki, AnkiConnect, Graphviz |
-
-Claude picks the skill itself. The slash commands force one, and `/anki:exam-prep` only runs that
-way.
-
-## Tools
-
-Draft tools only touch drafts and pictures. Only the last six write to your collection.
-
-| Tool | |
-| --- | --- |
-| `overview`, `search_notes`, `stats` | read decks, notes and review stats |
-| `draft_add`, `draft_edit`, `draft_show`, `draft_add_occlusion` | build and review a draft |
-| `stage_image`, `pdf_figures`, `render_graph` | pictures for cards |
-| `youtube_transcript` | transcript or outline of a video |
-| `draft_commit`, `update_notes`, `delete_notes`, `undo`, `math_css`, `sync` | write |
-
-It never adds unapproved cards, deletes notes it didn't create, or opens anything except images
-and PDFs. It changes your own notes only when you ask for that change or agree to its proposal.
+There are none. AnkiConnect somewhere other than `http://127.0.0.1:8765`? Set `ANKI_CONNECT_URL`.
+Leave AnkiConnect's `apiKey` empty, it isn't supported.
 
 ## Privacy
 
-Everything runs on your machine, nothing goes to me. It talks to AnkiConnect on `127.0.0.1`.
-Drafts and the undo journal live in `~/.anki-mcp`, pictures in `~/Pictures/Anki MCP`. Only when you
-ask: a video id goes to YouTube, an image URL gets fetched, Anki syncs to AnkiWeb. Full version in
-[PRIVACY.md](PRIVACY.md).
+Runs on your machine, nothing comes to me. Drafts, undo journal and counters live in `~/.anki-mcp`,
+pictures in `~/Pictures/Anki MCP`. The internet is only touched for dependencies, and when you ask for a
+YouTube video, an image URL or an AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
 
-## Known limits
+## Sharp edges
 
 - No Windows yet.
-- Claude Code and Cowork only. A plain chat can't reach a local server.
+- Needs Claude Code or Cowork. A plain chat can't reach a local server.
 - An open dialog in Anki blocks AnkiConnect until you close it.
-- Anki starts on its own on macOS, and on Linux if the `anki` command exists.
-- Near-duplicates are flagged, not blocked, and only against the newest 1500 notes of a deck.
-- Undoing a delete brings the card back, not its review history. Fix wrong cards instead.
+- Anki starts by itself on macOS, and on Linux if there's an `anki` command.
+- Near-duplicates get flagged, not blocked, and only against the newest 1500 notes of a deck.
+- Undoing a delete brings the card back, not its history. Fix cards instead of deleting them.
 - Image occlusion is rectangles only.
 
 ## Contributing
 
-Bug reports and ideas are welcome as [issues](https://github.com/MichaelPrutkow/anki-mcp/issues).
-How to run the tests and the evals is in [CONTRIBUTING.md](CONTRIBUTING.md), changes per version in
-[CHANGELOG.md](CHANGELOG.md).
+[Issues](https://github.com/MichaelPrutkow/anki-mcp/issues) welcome. Tests and evals:
+[CONTRIBUTING.md](CONTRIBUTING.md). What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 

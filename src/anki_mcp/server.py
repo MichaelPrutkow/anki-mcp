@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from anki_mcp.collection import Journal
     from anki_mcp.drafts import DraftStore
     from anki_mcp.images import ImageStore
+    from anki_mcp.numbering import Counters
 
 INSTRUCTIONS = """\
 Tools for the user's own Anki collection. They run on the user's computer and can only open files there.
@@ -39,6 +40,8 @@ New cards (follow the 'create-cards' skill): overview -> draft_add -> show the r
 draft_edit until they approve -> draft_commit. Nothing reaches Anki before draft_commit.
 Existing cards: search_notes, update_notes (keeps the review history), stats for the cards the user struggles with.
 Every change to the collection returns a batch id that undo reverts.
+Card numbers: if the user says "GBS 37", search_notes '"deck:GBS" ">#37<"'. The server adds and keeps these
+numbers itself, never write them into a field. number_cards switches them on, only when the user asks.
 """
 
 CREATED_TAG = "mcp::created"
@@ -75,6 +78,7 @@ class App:
     drafts: DraftStore
     journal: Journal
     images: ImageStore
+    numbering: Counters
     no_dialog: set[str] = field(default_factory=set)  # kinds of change the user said not to be asked about again
 
 
@@ -146,6 +150,7 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
     from anki_mcp.collection import Journal
     from anki_mcp.drafts import DraftStore
     from anki_mcp.images import ImageStore
+    from anki_mcp.numbering import Counters
 
     data_dir = Path.home() / ".anki-mcp"
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -161,6 +166,7 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
             drafts=DraftStore(data_dir / "drafts"),
             journal=Journal(data_dir / "journal.jsonl"),
             images=ImageStore(pictures),
+            numbering=Counters(data_dir / "numbering.json"),
         )
 
 

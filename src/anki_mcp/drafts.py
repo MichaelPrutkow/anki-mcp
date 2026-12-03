@@ -6,7 +6,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -18,6 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
+from anki_mcp import numbering
 from anki_mcp.anki import AnkiError, NoteType, deck_query, similar_decks
 from anki_mcp.images import downscale, local_images, png_bytes, replace_images, upload_images
 from anki_mcp.occlusion import Mask, build_field, draw_masks, find_label, parse_field
@@ -30,6 +31,7 @@ MAX_AGE = timedelta(days=14)
 MAX_CARDS = 50
 MAX_COMPARED = 1500  # newest notes per deck that new cards are compared with
 SIMILAR = 0.85  # difflib ratio from which a card counts as a near-duplicate
+DUPLICATE = "cannot create note because it is a duplicate"  # as Anki words it
 
 
 class CardIn(BaseModel):
@@ -252,7 +254,7 @@ async def _check(
         if unknown:
             errors.append(f"{label}: unknown fields {unknown}. {card.note_type} has: {', '.join(nt.fields)}")
             continue
-        card.fields = fields
+        card.fields = fields = {name: numbering.strip(value) for name, value in fields.items()}
         missing = [name for value in fields.values() for name in local_images(value) if not a.images.has(name)]
         if missing:
             errors.append(f"{label}: no image {', '.join(missing)} in {a.images.folder}. Create it first.")
@@ -277,7 +279,10 @@ async def _check(
             for _, card, _ in to_ask
         ]
         results = await a.anki.invoke("canAddNotesWithErrorDetail", notes=notes)
-        for (label, _, nt), result in zip(to_ask, results, strict=True):
+        copied = await numbering.copies(a.anki, [(nt, card.fields) for _, card, nt in to_ask])
+        for (label, card, nt), result, copy in zip(to_ask, results, copied, strict=True):
+            if result["canAdd"] and copy and not card.allow_duplicate:
+                errors.append(f"{label}: {DUPLICATE}")
             if not result["canAdd"]:
                 message = result["error"]
                 if nt.kind == "cloze" and "unknown reason" in message:
@@ -358,7 +363,7 @@ async def _similar(
             continue
         for info in infos:
             if info and info.get("fields"):
-                value = min(info["fields"].values(), key=lambda f: f["order"])["value"]
+                value = numbering.strip(min(info["fields"].values(), key=lambda f: f["order"])["value"])
                 pool.append((f"note {info['noteId']}", comparable(value), value))
     pool += [(f"#{card.n} of this draft", comparable(first(card)), first(card)) for card in others if first(card)]
 
@@ -908,31 +913,48 @@ async def draft_commit(
         images = sorted({name for card in selected for value in card.fields.values() for name in local_images(value)})
         stored = await upload_images(a, images)
 
-        calls, sent = [], []
+        ready: list[tuple[DraftCard, NoteType, dict[str, str]]] = []
         for card in selected:
             failed = [name for value in card.fields.values() for name in local_images(value) if name not in stored]
             if failed:
                 card.error = f"could not copy {', '.join(failed)} to Anki"
                 continue
-            note = {
-                "deckName": card.deck,
-                "modelName": card.note_type,
-                "fields": {name: replace_images(value, stored) for name, value in card.fields.items()},
-                "tags": _merge_tags(card.tags, [CREATED_TAG, BATCH_PREFIX + batch_id]),
-                "options": {"allowDuplicate": card.allow_duplicate},
-            }
-            calls.append(("addNote", {"note": note}))
-            sent.append(card)
+            fields = {name: replace_images(value, stored) for name, value in card.fields.items()}
+            ready.append((card, await a.note_types.get(card.note_type), fields))
 
-        results = await a.anki.multi(calls) if calls else []
         created: list[int] = []
         added: list[DraftCard] = []
-        for card, result in zip(sent, results, strict=True):
-            if isinstance(result, int):
+        numbers: list[str] = []
+        async with a.numbering.lock():
+            copied = await numbering.copies(a.anki, [(nt, fields) for _, nt, fields in ready])
+            fresh = []
+            for item, copy in zip(ready, copied, strict=True):
+                if copy and not item[0].allow_duplicate:  # added since the card was checked
+                    item[0].error = DUPLICATE
+                else:
+                    fresh.append(item)
+            given = await numbering.allocate(a.anki, a.numbering, [(card.deck, nt, f) for card, nt, f in fresh])
+            notes = [
+                {
+                    "deckName": card.deck,
+                    "modelName": card.note_type,
+                    "fields": fields,
+                    "tags": _merge_tags(card.tags, [CREATED_TAG, BATCH_PREFIX + batch_id]),
+                    "options": {"allowDuplicate": card.allow_duplicate},
+                }
+                for card, _, fields in fresh
+            ]
+            results = await a.anki.multi([("addNote", {"note": note}) for note in notes]) if notes else []
+            sent = [card for card, _, _ in fresh]
+            for card, result, number in zip(sent, results, given, strict=True):
+                if not isinstance(result, int):
+                    card.error = str(result).removeprefix("addNote: ")
+                    continue
                 created.append(result)
                 added.append(card)
-            else:
-                card.error = str(result).removeprefix("addNote: ")
+                if number:
+                    a.numbering.set(*number)
+                    numbers.append(f"#{card.n} is {numbering.series_of(card.deck)} #{number[1]}")
         done = {card.n for card in added}
         draft.cards = [card for card in draft.cards if card.n not in done]
         failed_cards = [card for card in selected if card.n not in done]
@@ -947,6 +969,11 @@ async def draft_commit(
         )
     else:
         lines.append("Nothing was added to Anki.")
+    if numbers:
+        lines.append("Card numbers: " + ", ".join(numbers))
+    if added:
+        with suppress(AnkiError):  # the cards are in; a failing hint must not hide the batch id
+            lines += await numbering.hints(a.anki, a.numbering, [card.deck for card in added])
     if failed_cards:
         lines.append("Not added:")
         lines.extend(f"#{card.n}: {card.error}" for card in failed_cards)

@@ -7,6 +7,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from anki_mcp.anki import AnkiError
+from anki_mcp.numbering import strip
 from anki_mcp.server import READ_ONLY, App, Ctx, app, tool
 from anki_mcp.text import cloze_ords, prose, strip_html, truncate
 
@@ -109,7 +110,7 @@ async def _weak_cards(a: App, scope: str, window_days: int, limit: int) -> str:
     worst: dict[int, tuple[CardStats, dict[str, Any], bool]] = {}
     for s, info in rows:
         nt = await a.note_types.get(info["modelName"])
-        fields = {k: v["value"] for k, v in sorted(info["fields"].items(), key=lambda kv: kv[1]["order"])}
+        fields = {k: strip(v["value"]) for k, v in sorted(info["fields"].items(), key=lambda kv: kv[1]["order"])}
         s.flags = content_flags(fields, nt.kind == "cloze")
         if typical and s.median_seconds and s.median_seconds > 2 * typical:
             s.flags.append("SLOW")

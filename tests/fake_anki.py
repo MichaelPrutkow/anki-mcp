@@ -136,14 +136,29 @@ class FakeAnki:
             self.notes.pop(n, None)
 
     def findNotes(self, query: str) -> list[int]:
-        if m := re.fullmatch(r"tag:(\S+)( -is:new)?", query):
-            return [n for n, note in self.notes.items() if m[1] in note["tags"] and (note["studied"] or not m[2])]
-        if m := re.fullmatch(r"nid:([\d,]+)", query):
-            return [int(n) for n in m[1].split(",") if int(n) in self.notes]
-        if m := re.fullmatch(r'deck:(\S+)|"deck:((?:[^"\\]|\\.)*)"', query):
-            deck = m[1] or re.sub(r"\\(.)", r"\1", m[2])
-            return [n for n, note in self.notes.items() if note["deck"] == deck or note["deck"].startswith(deck + "::")]
-        return list(self.notes)
+        """Terms are ANDed: deck:, note:, tag:, nid:, -is:new, and anything else is text in a field."""
+        terms = [quoted or bare for quoted, bare in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', query)]
+        return [nid for nid, note in self.notes.items() if all(self._matches(nid, note, term) for term in terms)]
+
+    def getDecks(self, cards: list[int]) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for card in cards:
+            out.setdefault(self.notes[card]["deck"], []).append(card)
+        return out
+
+    def _matches(self, nid: int, note: dict[str, Any], term: str) -> bool:
+        key, colon, value = re.sub(r"\\(.)", r"\1", term).partition(":")
+        if key == "deck" and colon:
+            return value == "*" or note["deck"] == value or note["deck"].startswith(value + "::")
+        if key == "note" and colon:
+            return note["modelName"] == value
+        if key == "tag" and colon:
+            return value in note["tags"]
+        if key == "nid" and colon:
+            return str(nid) in value.split(",")
+        if term == "-is:new":
+            return note["studied"]
+        return any(term.lower() in field["value"].lower() for field in note["fields"].values())
 
     def modelStyling(self, modelName: str) -> dict[str, str]:
         return {"css": self.css[modelName]}

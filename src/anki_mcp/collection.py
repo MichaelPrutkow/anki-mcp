@@ -7,12 +7,14 @@ from uuid import uuid4
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from anki_mcp.anki import AnkiError, AnkiTimeout, similar_decks
+from anki_mcp import numbering
+from anki_mcp.anki import AnkiError, AnkiTimeout, deck_query, similar_decks
 from anki_mcp.images import dot_command, local_images, replace_images, upload_images
 from anki_mcp.server import BATCH_PREFIX, CREATED_TAG, OVERWRITES, READ_ONLY, STYLES, SYNC, App, Ctx, app, confirm, tool
 from anki_mcp.text import lint, repair, strip_html, to_markdown, truncate
 
 MAX_EXPORT = 2000
+CHUNK = 100  # notes written per request
 EXPORT_MARK = "<!-- Exported from Anki by anki-mcp."
 OLD_EXPORT_MARK = "<!-- Exported from Anki by anki-for-claude."  # before version 3
 EDIT_SLACK = 60  # seconds between adding a note and a change that counts as the user's edit
@@ -117,7 +119,10 @@ async def search_notes(
         ),
     ] = None,
 ) -> str:
-    """Find notes with Anki's search syntax. One line per note, newest first, or all of them into a Markdown file."""
+    """Find notes with Anki's search syntax. One line per note, newest first, or all of them into a Markdown file.
+
+    A card number shows as #37 after the note type. Find that card with '"deck:Name" ">#37<"'.
+    """
     a = app(ctx)
     ids = sorted(await a.anki.invoke("findNotes", query=query), reverse=True)
     if not ids:
@@ -133,10 +138,11 @@ async def search_notes(
             continue
         parts = []
         for name, field in sorted(note["fields"].items(), key=lambda kv: kv[1]["order"]):
-            text = truncate(strip_html(field["value"]), max_chars)
+            text = truncate(strip_html(numbering.strip(field["value"])), max_chars)
             if text and (not wanted or name.lower() in wanted):
                 parts.append(f"{name}: {text}")
-        line = f"{note['noteId']} [{note['modelName']}] " + " | ".join(parts)
+        number = f"#{found[1]} " if (found := numbering.find(note)) else ""
+        line = f"{note['noteId']} [{note['modelName']}] {number}" + " | ".join(parts)
         tags = [t for t in note["tags"] if not t.startswith(BATCH_PREFIX)]
         if tags:
             line += " | tags: " + " ".join(tags)
@@ -168,13 +174,13 @@ async def _export(a: App, query: str, ids: list[int], save_to: str) -> str:
         hidden = (nt.io_fields or {}).get("occlusion")  # the masks of an image occlusion note are not text
         lines += [f"## {number}", ""]
         for name, field in sorted(info["fields"].items(), key=lambda kv: kv[1]["order"]):
-            if field["value"].strip() and name != hidden:
-                lines += [f"**{name}:** {to_markdown(field['value'])}", ""]
+            value = numbering.strip(field["value"])
+            if value.strip() and name != hidden:
+                lines += [f"**{name}:** {to_markdown(value)}", ""]
         tags = [t for t in info["tags"] if t != CREATED_TAG and not t.startswith(BATCH_PREFIX)]
-        lines += [
-            f"*{info['modelName']}, note {info['noteId']}" + (f", tags {' '.join(tags)}" if tags else "") + "*",
-            "",
-        ]
+        number = f", #{found[1]}" if (found := numbering.find(info)) else ""
+        about = f"{info['modelName']}, note {info['noteId']}{number}"
+        lines += [f"*{about}" + (f", tags {' '.join(tags)}" if tags else "") + "*", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
     rest = (
         f" The {len(ids) - len(chosen)} newest matches are missing: narrow the search."
@@ -187,6 +193,29 @@ async def _export(a: App, query: str, ids: list[int], save_to: str) -> str:
 class UpdateIn(BaseModel):
     note_id: int
     fields: dict[str, str] = Field(description="Only the fields that change, with their full new content")
+
+
+Planned = tuple[int, dict[str, str], dict[str, str]]  # note id, new fields, the same fields before
+
+
+async def _write(a: App, planned: list[Planned]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Write fields and read them back. Returns the journal entries of what was saved, and what was not."""
+    applied: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for start in range(0, len(planned), CHUNK):
+        chunk = planned[start : start + CHUNK]
+        results = await a.anki.multi(
+            [("updateNoteFields", {"note": {"id": nid, "fields": fields}}) for nid, fields, _ in chunk]
+        )
+        after = await a.anki.invoke("notesInfo", notes=[nid for nid, _, _ in chunk])
+        for (nid, fields, before), result, info in zip(chunk, results, after, strict=True):
+            if isinstance(result, AnkiError):
+                problems.append(f"{nid}: {result}")
+            elif all(info["fields"][name]["value"] == value for name, value in fields.items()):
+                applied.append({"note_id": nid, "before": before, "after": fields, "mod_after": info["mod"]})
+            else:
+                problems.append(f"{nid}: not saved. Is the note open in Anki's browser or editor?")
+    return applied, problems
 
 
 @tool("Update notes", OVERWRITES)
@@ -220,7 +249,7 @@ async def update_notes(
             )
             continue
         nt = await a.note_types.get(info["modelName"])
-        fields, unknown = nt.normalize(update.fields)
+        fields, unknown = nt.normalize({name: numbering.strip(value) for name, value in update.fields.items()})
         if unknown:
             errors.append(f"{update.note_id}: unknown fields {unknown}. {nt.name} has: {', '.join(nt.fields)}")
             continue
@@ -233,6 +262,8 @@ async def update_notes(
             repairs.append(f"{update.note_id} " + "; ".join(done))
         if nt.kind != "io":
             warnings += [f"{update.note_id} {problem}" for problem in lint(fields)]
+        if (found := numbering.find(info)) and found[0] in fields:
+            fields[found[0]] += numbering.marker(found[1])
         before = {name: info["fields"][name]["value"] for name in fields}
         planned.append((update.note_id, fields, before))
     if errors:
@@ -253,20 +284,7 @@ async def update_notes(
         raise ToolError("Nothing was changed: could not copy " + ", ".join(sorted(set(new_images) - set(stored))))
     planned = [(nid, {k: replace_images(v, stored) for k, v in f.items()}, before) for nid, f, before in planned]
 
-    results = await a.anki.multi(
-        [("updateNoteFields", {"note": {"id": nid, "fields": fields}}) for nid, fields, _ in planned]
-    )
-    after = await a.anki.invoke("notesInfo", notes=[nid for nid, _, _ in planned])
-
-    applied: list[dict[str, Any]] = []
-    problems: list[str] = []
-    for (nid, fields, before), result, info in zip(planned, results, after, strict=True):
-        if isinstance(result, AnkiError):
-            problems.append(f"{nid}: {result}")
-        elif all(info["fields"][name]["value"] == value for name, value in fields.items()):
-            applied.append({"note_id": nid, "before": before, "after": fields, "mod_after": info["mod"]})
-        else:
-            problems.append(f"{nid}: not saved. Is the note open in Anki's browser or editor?")
+    applied, problems = await _write(a, planned)
 
     lines = []
     if applied:
@@ -342,7 +360,7 @@ MAX_SHOWN = 5  # notes named in a confirmation dialog
 
 def _first_field(info: dict[str, Any]) -> str:
     fields = sorted(info["fields"].values(), key=lambda field: field["order"])
-    return truncate(strip_html(fields[0]["value"]), 80) if fields else str(info["noteId"])
+    return truncate(strip_html(numbering.strip(fields[0]["value"])), 80) if fields else str(info["noteId"])
 
 
 async def _undo_commit(ctx: Ctx, batch_id: str, force: bool, known: bool) -> tuple[str, list[int]]:
@@ -440,8 +458,8 @@ async def undo(
         Field(description="Commits only: also delete notes studied or edited since, with their history. Ask first"),
     ] = False,
 ) -> str:
-    """Revert a draft_commit, update_notes, delete_notes or math_css by its batch id: added notes are deleted,
-    changed fields and styling restored, deleted notes added back without their review history.
+    """Revert a draft_commit, update_notes, delete_notes, number_cards or math_css by its batch id: added notes
+    are deleted, changed fields and styling restored, deleted notes added back without their review history.
 
     Notes the user studied or edited since are left alone and listed. With force=true the user confirms deleting
     them in a dialog where their client can show one.
@@ -475,14 +493,95 @@ async def undo(
                 conflicts.append(update["note_id"])
             else:
                 restore.append(("updateNoteFields", {"note": {"id": update["note_id"], "fields": update["before"]}}))
-        if restore:
-            await a.anki.multi(restore)
+        for start in range(0, len(restore), CHUNK):
+            await a.anki.multi(restore[start : start + CHUNK])
+        if switched := entry.get("numbering"):  # number_cards switched a series on or off
+            a.numbering.set(switched["deck_id"], switched["highest"])
         message = f"Undid batch {batch_id}: restored {len(restore)} {'note' if len(restore) == 1 else 'notes'}."
         if conflicts:
             message += f" Left alone because they were edited since: {conflicts}."
 
     a.journal.append({"batch_id": uuid4().hex[:8], "kind": "undo", "undo_of": batch_id, "kept": kept})
     return message
+
+
+async def _numbering_plan(a: App, series: str, deck_id: int, remove: bool) -> tuple[list[Planned], int, list[int]]:
+    """The fields number_cards would write, the highest number afterwards and the notes that cannot hold one."""
+    infos = await numbering.notes(a.anki, deck_query(series))
+    highest, skipped = 0, []
+    if remove:
+        changes = {
+            info["noteId"]: {found[0]: numbering.strip(info["fields"][found[0]]["value"])}
+            for info in infos
+            if (found := numbering.find(info))
+        }
+    else:
+        cards = [card for info in infos for card in info["cards"]]
+        decks = await a.anki.invoke("getDecks", cards=cards) if cards else {}
+        deck_of = {card: deck for deck, in_deck in decks.items() for card in in_deck}
+        infos.sort(key=lambda info: (min(deck_of[card] for card in info["cards"]), info["noteId"]))
+        note_types = {name: await a.note_types.get(name) for name in {info["modelName"] for info in infos}}
+        changes, highest, skipped = numbering.plan(infos, note_types, a.numbering.get(deck_id) or 0)
+    by_id = {info["noteId"]: info for info in infos}
+    planned = [
+        (nid, fields, {name: by_id[nid]["fields"][name]["value"] for name in fields}) for nid, fields in changes.items()
+    ]
+    return planned, highest, skipped
+
+
+@tool("Number cards", OVERWRITES)
+async def number_cards(
+    ctx: Ctx,
+    deck: Annotated[str, Field(description="A top-level deck. Its subdecks are numbered with it")],
+    remove: Annotated[bool, Field(description="Take the numbers off again and stop numbering this deck")] = False,
+) -> str:
+    """Put a small number (#1, #2, ...) on every note of a deck, so the user can name a card: "GBS 37 is vague".
+    From then on draft_commit numbers new notes of the deck by itself.
+
+    Only when the user asks for card numbers. Safe to run again: it numbers the notes that have none (added by
+    hand in Anki, say) and gives a copied note a new number. Existing numbers never change. Returns a batch id
+    for undo.
+    """
+    a = app(ctx)
+    ids: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+    if deck not in ids:
+        similar = similar_decks(deck, ids)
+        raise ToolError(f"There is no deck '{deck}'." + (f" Did you mean '{similar[0]}'?" if similar else ""))
+    if numbering.series_of(deck) != deck:
+        raise ToolError(f"Numbers count per top-level deck. Call it with '{numbering.series_of(deck)}'.")
+    deck_id = ids[deck]
+    planned, _, _ = await _numbering_plan(a, deck, deck_id, remove)
+    if planned:
+        question = (
+            f"Take the card numbers off {_count(len(planned), 'note')} in '{deck}'?"
+            if remove
+            else f"Write card numbers on {_count(len(planned), 'note')} in '{deck}'?"
+        )
+        await confirm(ctx, "number", f"{question} Review history stays, undo reverts it.")
+
+    async with a.numbering.lock():
+        was = a.numbering.get(deck_id)
+        planned, highest, skipped = await _numbering_plan(a, deck, deck_id, remove)  # the dialog took a while
+        applied, problems = await _write(a, planned)
+        a.numbering.set(deck_id, None if remove else highest)
+
+    if remove:
+        lines = [f"Card numbers of '{deck}' are off: removed from {_count(len(applied), 'note')}."]
+    else:
+        state = "stay on" if was is not None else "are on"
+        lines = [f"Card numbers of '{deck}' {state}: numbered {_count(len(applied), 'note')}, highest is #{highest}."]
+    if applied:
+        batch_id = uuid4().hex[:8]
+        entry: dict[str, Any] = {"batch_id": batch_id, "kind": "update", "updated": applied}
+        if remove or was is None:
+            entry["numbering"] = {"deck_id": deck_id, "highest": was}
+        a.journal.append(entry)
+        lines.append(f'Batch id {batch_id}: undo("{batch_id}") reverts it.')
+    if skipped:
+        lines.append(f"No field to put a number in, left alone: {_count(len(skipped), 'note')} {skipped[:10]}")
+    if problems:
+        lines += ["Not updated:", *problems[:20]]
+    return "\n".join(lines)
 
 
 MATH_CSS_MARK = "/* anki-mcp: long formulas"

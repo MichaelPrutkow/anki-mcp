@@ -11,6 +11,7 @@ from mcp import types
 from mcp.client import Client
 from PIL import Image, ImageDraw
 
+from anki_mcp import numbering
 from anki_mcp.server import mcp
 from anki_mcp.text import lint, readable
 
@@ -526,3 +527,155 @@ async def test_force_undo_asks_only_for_studied_cards(anki: FakeAnki, mode: str)
         assert studied in anki.notes
         assert "deleted 1 note" in await call(client, "undo", batch_id=batch, force=True)
     assert not anki.notes and dialog.messages[0].startswith("Delete 1 card you studied")
+
+
+# --- card numbers --------------------------------------------------------------------
+
+
+@BOTH_PROTOCOLS
+async def test_numbering_user_notes_asks_first(anki: FakeAnki, mode: str) -> None:
+    dialog = Dialog(("decline", False), ("accept", False))
+    async with Client(mcp, elicitation_callback=dialog, mode=mode) as client:
+        nid = anki.add_user_note("mine", "b")
+        assert "did not confirm" in await fails(client, "number_cards", deck="Math")
+        assert front(anki, nid) == "mine"
+        await call(client, "number_cards", deck="Math")
+    assert number_of(anki, nid) == 1 and not dialog.answers
+    assert dialog.messages[0].startswith("Write card numbers on 1 note in 'Math'?")
+
+
+def front(anki: FakeAnki, nid: int) -> str:
+    return anki.notes[nid]["fields"]["Front"]["value"]
+
+
+def number_of(anki: FakeAnki, nid: int) -> int | None:
+    found = numbering.find(anki.notes[nid])
+    return found[1] if found else None
+
+
+async def add(client: Client, *fronts: str, deck: str = "Math::Analysis", **args: Any) -> str:
+    cards = [{"fields": {"Front": f, "Back": "b"}} for f in fronts]
+    draft = draft_id(await call(client, "draft_add", cards=cards, deck=deck, note_type="Basic", **args))
+    return await call(client, "draft_commit", draft_id=draft)
+
+
+def newest(anki: FakeAnki) -> int:
+    return max(anki.notes)
+
+
+async def test_decks_without_numbering_stay_as_they_are(client: Client, anki: FakeAnki) -> None:
+    text = await add(client, "What is a limit?")
+    assert front(anki, newest(anki)) == "What is a limit?"
+    assert "number" not in text
+
+
+async def test_number_cards_numbers_a_deck_by_subdeck_then_age_and_only_once(client: Client, anki: FakeAnki) -> None:
+    late = anki.addNote({"deckName": "Math::Analysis", "modelName": "Basic", "fields": {"Front": "sub"}})
+    early = anki.add_user_note("top", "b")
+    assert "numbered 2 notes, highest is #2" in await call(client, "number_cards", deck="Math")
+    assert (number_of(anki, early), number_of(anki, late)) == (1, 2)
+    assert front(anki, early) == "top" + numbering.marker(1)
+    assert "numbered 0 notes" in await call(client, "number_cards", deck="Math")
+
+
+async def test_number_cards_wants_the_top_level_deck(client: Client, anki: FakeAnki) -> None:
+    assert "'Math'" in await fails(client, "number_cards", deck="Math::Analysis")
+    assert "no deck" in await fails(client, "number_cards", deck="Physics")
+
+
+async def test_cloze_and_occlusion_numbers_go_where_the_front_shows_them(client: Client, anki: FakeAnki) -> None:
+    cloze = anki.addNote({"deckName": "Math", "modelName": "Cloze", "fields": {"Text": "{{c1::a}}"}})
+    masks = {"Occlusion": "{{c1::image-occlusion:rect}}", "Header": "Name it"}
+    occlusion = anki.addNote({"deckName": "Math", "modelName": "Image Occlusion", "fields": masks})
+    await call(client, "number_cards", deck="Math")
+    assert anki.notes[cloze]["fields"]["Text"]["value"] == "{{c1::a}}" + numbering.marker(1)
+    assert anki.notes[occlusion]["fields"]["Header"]["value"] == "Name it" + numbering.marker(2)
+    assert anki.notes[occlusion]["fields"]["Occlusion"]["value"] == masks["Occlusion"]
+
+
+async def test_new_cards_are_numbered_and_deleted_numbers_do_not_return(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    assert "Card numbers: #1 is Math #1, #2 is Math #2" in await add(client, "first card", "second card")
+    anki.deleteNotes([newest(anki)])
+    await add(client, "third card")
+    assert number_of(anki, newest(anki)) == 3
+
+
+async def test_cards_added_by_hand_are_reported_and_caught_up(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    by_hand = anki.add_user_note("typed in Anki", "b")
+    assert "1 notes in 'Math' have no card number" in await add(client, "from Claude")
+    assert number_of(anki, by_hand) is None
+    await call(client, "number_cards", deck="Math")
+    assert number_of(anki, by_hand) == 2
+
+
+async def test_a_copied_number_stays_with_the_older_note(client: Client, anki: FakeAnki) -> None:
+    original = anki.add_user_note("original", "b")
+    await call(client, "number_cards", deck="Math")
+    copy = anki.add_user_note("copy" + numbering.marker(1), "b")
+    await call(client, "number_cards", deck="Math")
+    assert (number_of(anki, original), number_of(anki, copy)) == (1, 2)
+    assert front(anki, copy) == "copy" + numbering.marker(2)
+
+
+async def test_numbers_of_another_machine_are_taken_over(client: Client, anki: FakeAnki) -> None:
+    anki.add_user_note("synced" + numbering.marker(7), "b")
+    assert "numbering is off here" in await add(client, "before switching on")
+    await call(client, "number_cards", deck="Math")
+    assert sorted(number_of(anki, n) for n in anki.notes) == [7, 8]
+
+
+async def test_another_deck_gets_a_hint_but_no_number(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    assert "'Default' has no card numbers" in await add(client, "elsewhere", deck="Default")
+    assert number_of(anki, newest(anki)) is None
+
+
+async def test_claude_never_sees_or_writes_the_number(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    await add(client, "What is a limit?")
+    nid = newest(anki)
+
+    shown = await call(client, "search_notes", query='"deck:Math" ">#1<"')
+    assert "[Basic] #1 Front: What is a limit? |" in shown and "kartennr" not in shown
+
+    await call(client, "update_notes", updates=[{"note_id": nid, "fields": {"Front": "Define a limit"}}])
+    assert front(anki, nid) == "Define a limit" + numbering.marker(1)
+    forged = "Define it" + numbering.marker(99)
+    text = await call(client, "update_notes", updates=[{"note_id": nid, "fields": {"Front": forged}}])
+    assert front(anki, nid) == "Define it" + numbering.marker(1)
+    await call(client, "undo", batch_id=batch_id(text))
+    assert front(anki, nid) == "Define a limit" + numbering.marker(1)
+
+
+async def test_a_number_does_not_hide_a_duplicate(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    card = {"fields": {"Front": "What is a limit?", "Back": "b"}}
+    waiting = draft_id(await call(client, "draft_add", cards=[card], deck="Math", note_type="Basic"))
+    await add(client, "What is a limit?")
+    assert "duplicate" in await fails(client, "draft_add", cards=[card], deck="Math", note_type="Basic")
+    assert "duplicate" in await call(client, "draft_commit", draft_id=waiting)
+    await add(client, "What is a limit?", allow_duplicate=True)
+    assert len(anki.notes) == 2
+
+
+async def test_numbers_come_off_again_and_undo_brings_them_back(client: Client, anki: FakeAnki) -> None:
+    nid = anki.add_user_note("mine", "b")
+    await call(client, "number_cards", deck="Math")
+    anki.clock += 100
+    removed = await call(client, "number_cards", deck="Math", remove=True)
+    assert front(anki, nid) == "mine"
+    await call(client, "undo", batch_id=batch_id(removed))
+    assert front(anki, nid) == "mine" + numbering.marker(1)
+    await add(client, "numbered again")
+    assert number_of(anki, newest(anki)) == 2
+
+
+async def test_undo_of_switching_on_switches_off(client: Client, anki: FakeAnki) -> None:
+    nid = anki.add_user_note("mine", "b")
+    text = await call(client, "number_cards", deck="Math")
+    await call(client, "undo", batch_id=batch_id(text))
+    assert front(anki, nid) == "mine"
+    await add(client, "not numbered")
+    assert number_of(anki, newest(anki)) is None

@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.3.0 (2026-12-03)
+
+- Card numbers, off by default. `number_cards` puts a small `#37` on every note of a top-level deck, so
+  you can say "GBS 37 is too vague". New cards from `draft_commit` get the next number, `update_notes`
+  keeps it, `search_notes` shows it. Running `number_cards` again catches up on cards added by hand and
+  on copied numbers; `remove` takes them off, `undo` reverts.
+- Duplicate checks ignore the number.
+- Shorter README.
+
 ## 3.2.0 (2026-11-24)
 
 - Confirmation dialogs (MCP elicitation). Before `draft_commit` adds cards, `delete_notes` deletes

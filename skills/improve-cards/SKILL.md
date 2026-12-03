@@ -36,6 +36,13 @@ Cards created by this plugin have the tag `mcp::created`, and each commit adds `
 
 No hits usually means the query is malformed, not that nothing matches.
 
+## Card numbers
+
+Some users have numbers on their cards. "GBS 37" is the note `"deck:GBS" ">#37<"`; `search_notes` shows the number as `#37`.
+
+- The server adds the numbers and keeps them through `update_notes`. Never write one into a field.
+- `number_cards` switches numbering on for a top-level deck, numbers notes that have none (added by hand, copied) and with `remove` takes the numbers off. Call it only when the user asks for that. When `draft_commit` reports notes without a number, pass it on and let the user decide.
+
 `search_notes` with `save_to` (an absolute path ending in `.md`) writes every match in full into a Markdown file instead of listing it, formulas with `$` and cloze answers in bold: for notes or a summary of a week's cards, without reading them all into the chat.
 
 ## Finding the cards that do not work
@@ -72,5 +79,5 @@ Delete a card only when it should not exist at all, and ask the user first. `del
 
 ## Undoing
 
-- `draft_commit`, `update_notes`, `delete_notes` and `math_css` return a batch id. `undo` with that id deletes the notes a commit added, restores the fields an update changed, adds deleted notes back as new cards, or removes the formula CSS.
+- `draft_commit`, `update_notes`, `delete_notes`, `number_cards` and `math_css` return a batch id. `undo` with that id deletes the notes a commit added, restores the fields `update_notes` or `number_cards` changed, adds deleted notes back as new cards, or removes the formula CSS.
 - Notes the user studied or edited since are left alone and listed. For a commit, `undo` with `force=true` deletes them too, review history included: only when the user says so.
