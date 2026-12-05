@@ -44,10 +44,10 @@ name, even with pictures where it makes sense!
 ### Requirements:
 
 - [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (add-on code: `2055492159`)
-- `python3`
-- [uv](https://docs.astral.sh/uv/), only if Anki is older than 25.07 or not a standard install (Flatpak,
-  distro package)
+- `python3` (macOS: `xcode-select --install`)
 - Optional: [Graphviz](https://graphviz.org/download/) for graphs
+- Optional: [uv](https://docs.astral.sh/uv/), `curl -LsSf https://astral.sh/uv/install.sh | sh` (if Anki
+  is older than 25.07 or not a standard install)
 
 ### Claude desktop app
 
