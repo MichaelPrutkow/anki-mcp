@@ -17,8 +17,6 @@
   <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
 </p>
 
-<p align="center"><sub>Chat and card windows recreated and shortened. <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4">Full quality video</a></sub></p>
-
 Most card generators export an `.apkg` full of text. Anki MCP works on the collection itself, so a card
 about a graph algorithm can show the graph and a card about a lecture figure can show the figure. Sources
 can be slides, PDFs, YouTube videos or pasted text.
