@@ -17,9 +17,9 @@
   <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
 </p>
 
-Most card generators export an `.apkg` full of text. Anki MCP works on the collection itself, so a card
-about a graph algorithm can show the graph and a card about a lecture figure can show the figure. Sources
-can be slides, PDFs, YouTube videos or pasted text.
+Most AI agents hand you an `.apkg` or a `.csv` to import. Anki MCP works on the collection itself. Give it
+whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards land in the deck you
+name, even with pictures where it makes sense!
 
 > Unofficial. Not affiliated with Ankitects.
 
@@ -31,44 +31,53 @@ can be slides, PDFs, YouTube videos or pasted text.
 - **Approval:** cards are shown before they are added. Clients with dialogs, such as Claude Code, also ask
   directly. "Commit directly" skips this, for example in scheduled runs.
 - **Weak cards:** finds cards that keep failing and rewrites them. Review history is kept.
-- **Whole courses:** `/anki:exam-prep` builds a deck from slides, exercise sheets and past exams, weighted
-  by what the exams ask.
+- **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. Subagents go through every past
+  exam, exercise sheet and lecture, rank the topics by how often the exams ask them, then write, illustrate
+  and audit the cards. You approve the plan before any card is written.
+- **Parallel sessions:** several sessions can write to the same collection at once, also while you review.
 - **Card numbers:** optional small `#37` on every note, to refer to a card as "GBS 37". Counted per
   top-level deck and never reassigned.
 - **Undo:** every change gets a batch id.
 
 ## Setup
 
-Requirements:
+### Requirements:
 
-- macOS or Linux
-- Claude Code or the Claude desktop app
-- Anki with [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (add-on code `2055492159`, restart afterwards)
-- `python3`. On macOS it comes with the Command Line Tools (`xcode-select --install`).
-- Anki 25.07+ installed as `Anki.app` in an Applications folder (dmg or Homebrew), or on Linux through
-  `install.sh` with the default or `~/.local` prefix. Anything else (Anki 23.10+, distro package, Flatpak,
-  other location) also needs [uv](https://docs.astral.sh/uv/).
+- [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (add-on code: `2055492159`)
+- `python3`
+- [uv](https://docs.astral.sh/uv/), only if Anki is older than 25.07 or not a standard install (Flatpak,
+  distro package)
 - Optional: [Graphviz](https://graphviz.org/download/) for graphs
 
-Claude Code:
+### Claude desktop app
+
+*Customize → Plugins → Add → Add marketplace*, enter `MichaelPrutkow/anki-mcp`.
+
+### Claude Code
 
 ```
 /plugin marketplace add MichaelPrutkow/anki-mcp
 /plugin install anki@michaelprutkow
 ```
 
-Desktop app: *Customize → Plugins → Add → Add marketplace*, enter `MichaelPrutkow/anki-mcp`.
+### Codex
 
-Then ask Claude to "check my Anki setup". The first start can take a minute.
+```
+codex plugin marketplace add MichaelPrutkow/anki-mcp
+```
+
+Then install the plugin under `/plugins`.
+
+### First run
+
+Ask for "check my Anki setup". The first start can take a minute.
 
 > [!IMPORTANT]
 > The plugin writes to your real collection. Back it up first (*File → Export → Anki Collection Package*).
 
 ## Usage
 
-> Make flashcards from this lecture for my deck Analysis 2.
-
-Claude picks the matching skill. A slash command forces one.
+Just prompt it and the matching skill is picked on its own. A slash command forces one.
 
 | Skill | For |
 | --- | --- |
@@ -94,7 +103,8 @@ Markdown exports.
 
 ## Other MCP clients
 
-The server also runs without the plugin, for example in Cursor. That gives the tools without the skills.
+The server also runs without the plugin, in Cursor or anything else that speaks MCP. That gives the tools
+without the skills.
 
 ```bash
 git clone https://github.com/MichaelPrutkow/anki-mcp.git
@@ -115,19 +125,17 @@ cd anki-mcp && uv sync --no-dev
 ## Settings
 
 None required. If AnkiConnect does not listen on `http://127.0.0.1:8765`, set `ANKI_CONNECT_URL`.
-AnkiConnect's `apiKey` is not supported and has to stay empty.
 
 ## Privacy
 
-Everything runs locally and no data is sent to the author. Drafts, undo journal and counters are stored in
-`~/.anki-mcp`, pictures in `~/Pictures/Anki MCP`. The network is used for installing dependencies, and for
-YouTube videos, image URLs and AnkiWeb sync when requested. Details in [PRIVACY.md](PRIVACY.md).
+Everything runs locally, nothing is sent to me. Drafts and the undo journal live in `~/.anki-mcp`, pictures
+in `~/Pictures/Anki MCP`. The network is only used to install dependencies and, on request, for YouTube,
+image URLs and AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Limitations
 
 - No Windows support yet.
-- Requires Claude Code or Cowork, since a plain chat cannot reach a local server.
-- An open dialog in Anki blocks AnkiConnect until it is closed.
+- Needs a client that runs local MCP servers. A plain chat in the browser cannot reach one.
 - Anki is started automatically on macOS, and on Linux if an `anki` command exists.
 - Near-duplicates are flagged, not blocked, and only checked against the newest 1500 notes of a deck.
 - Undoing a delete restores the card without its review history.
