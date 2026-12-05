@@ -2,6 +2,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[1]
 EXPORT = ["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt", "--quiet"]
 
@@ -23,3 +25,26 @@ def test_the_launcher_runs_on_old_pythons() -> None:
     import ast
 
     ast.parse((ROOT / "server.py").read_text(), feature_version=(3, 8))
+
+
+def test_files_fit_the_plugin_directory() -> None:
+    # The repository root is the plugin, so every committed file is submitted to the plugin directory.
+    # It stops at a file of 5 MiB, refuses system files, and holds scripts, npm projects, binaries that
+    # are not images or fonts, and other files of 256 KiB or more.
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=False)
+    if listed.returncode != 0:
+        pytest.skip("not a git checkout")
+    files = [ROOT / name for name in listed.stdout.split("\0") if name and (ROOT / name).is_file()]
+    assert len(files) <= 512
+    images_and_fonts = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".woff", ".woff2", ".ttf", ".otf"}
+    scripts = {".sh", ".js", ".mjs", ".cjs", ".ts", ".tsx"}
+    for file in files:
+        name = file.relative_to(ROOT).as_posix()
+        size = file.stat().st_size
+        assert file.name not in {".DS_Store", "Thumbs.db", "desktop.ini"}, name
+        assert file.suffix not in scripts, f"{name}: scripts stay out of the plugin, see CONTRIBUTING.md"
+        assert name not in {"package.json", "package-lock.json"}, name
+        assert size < 5 * 1024 * 1024, f"{name} is {size} bytes, the directory stops at 5 MiB"
+        if file.suffix.lower() not in images_and_fonts:
+            assert size < 256 * 1024, f"{name} is {size} bytes, the limit for such files is 256 KiB"
+            assert b"\0" not in file.read_bytes()[:8192], f"{name} is a binary the directory cannot inspect"

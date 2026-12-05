@@ -18,3 +18,6 @@ bundle/
 
 # Eval results
 evals/results/
+
+# Demo video project: the demo-source branch, checked out here as a worktree (see CONTRIBUTING.md)
+demo/
