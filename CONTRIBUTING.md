@@ -53,7 +53,8 @@ file of 5 MiB or more (`tests/test_packaging.py` checks this).
 ```bash
 git worktree add demo demo-source   # demo/ is in .gitignore
 cd demo && npm install
-npm run webp                        # out/demo.mp4 and ../docs/demo.webp
+npm run render                      # out/demo.mp4, the full video
+npm run webp                        # ../docs/demo.webp, the cut for the README: no closing wordmark, loops
 gh release upload anki--v<version> out/demo.mp4 --clobber
 ```
 
