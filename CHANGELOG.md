@@ -4,6 +4,8 @@
 
 - Anki 26.05 and newer works without uv again: the server uses the Python inside `Anki.app` (macOS) or
   the Linux install. It only knew the venv of the old 25.07 launcher, which a fresh install no longer has.
+- The server no longer gets your whole environment, only what it needs (PATH, HOME, locale, proxy and
+  certificate settings, `ANKI_*`, `XDG_*`). Keys and tokens set in your shell stay out of it.
 
 ## 3.3.0 (2026-12-03)
 

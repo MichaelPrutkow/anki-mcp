@@ -61,6 +61,33 @@ def test_without_uv_the_server_starts_on_ankis_python_and_leaves_no_bytecode(lau
     assert all(env["PYTHONDONTWRITEBYTECODE"] == "1" for _, env in launcher.commands + started)
 
 
+def test_the_server_gets_what_it_needs_from_the_environment_and_no_keys(launcher, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "not-for-the-server")
+    monkeypatch.setenv("ANKI_CONNECT_URL", "http://127.0.0.1:9999")
+    monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setattr(launcher, "find_uv", lambda: Path("/somewhere/uv"))
+    started = []
+
+    def execve(path, args, env):
+        started.append(env)
+        raise SystemExit(0)  # the real one never returns
+
+    monkeypatch.setattr(launcher.os, "execve", execve)
+
+    with pytest.raises(SystemExit):
+        launcher.start_again()
+
+    env = started[0]
+    assert "GITHUB_TOKEN" not in env
+    assert env["ANKI_CONNECT_URL"] == "http://127.0.0.1:9999"
+    assert env["https_proxy"] == "http://proxy.example:3128"
+    assert env["LC_ALL"] == "de_DE.UTF-8"
+    assert env["PATH"] == launcher.os.environ["PATH"]
+    assert env["CLAUDE_PLUGIN_DATA"] == launcher.os.environ["CLAUDE_PLUGIN_DATA"]
+    assert env[launcher.STARTED] == "1"
+
+
 def test_the_venv_is_kept_until_ankis_python_changes(launcher, tmp_path) -> None:
     old = python_at(tmp_path / "3.13/python3")
     new = python_at(tmp_path / "3.14/python3")

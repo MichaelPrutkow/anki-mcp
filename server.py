@@ -38,6 +38,15 @@ ANKI_PYTHONS = [
     HOME / "Library/Application Support/AnkiProgramFiles/.venv/bin/python",
     Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "AnkiProgramFiles/.venv/bin/python",
 ]
+# All the server and the programs it starts (uv, pip, Graphviz, Anki) get from the user's environment.
+# Whatever else is set there, such as keys and tokens, stays behind.
+KEEP = {
+    *("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LANGUAGE", "TZ"),
+    *("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"),  # Anki's window on Linux
+    *("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE"),
+    *("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_NATIVE_TLS"),
+}
+KEEP_PREFIXES = ("LC_", "XDG_", "ANKI_", "CLAUDE_PLUGIN_")
 
 
 def say(message: str) -> None:
@@ -90,8 +99,13 @@ def anki_venv(python: Path, env: dict) -> Path:
     return venv
 
 
+def kept_environment() -> dict:
+    """The variables in KEEP; proxies also count in lower case, the way curl spells them."""
+    return {name: value for name, value in os.environ.items() if name.upper() in KEEP or name.startswith(KEEP_PREFIXES)}
+
+
 def start_again() -> None:
-    env = {**os.environ, STARTED: "1"}
+    env = {**kept_environment(), STARTED: "1"}
     uv = find_uv()
     if uv:
         args = [str(uv), "run", "--directory", str(ROOT), "--frozen", "--no-dev", "--quiet", str(ROOT / "server.py")]
