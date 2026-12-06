@@ -3,10 +3,16 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any
+from urllib.parse import parse_qs, urlsplit
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
-from youtube_transcript_api import NoTranscriptFound, TranscriptsDisabled, YouTubeTranscriptApi
+from youtube_transcript_api import (
+    CouldNotRetrieveTranscript,
+    NoTranscriptFound,
+    TranscriptsDisabled,
+    YouTubeTranscriptApi,
+)
 
 from anki_mcp.server import WEB_READ, tool
 
@@ -62,20 +68,46 @@ def choose(transcripts: Iterable[Any], language: str | None) -> tuple[Any, bool]
     return manual[0], False
 
 
-def _fetch(url: str, language: str | None) -> Video:
-    match = re.search(r"(?:v=|/)([0-9A-Za-z_-]{11})", url)
-    if not match:
-        raise ToolError(f"Invalid YouTube URL: {url}")
+_VIDEO_ID = re.compile(r"[0-9A-Za-z_-]{11}")
+
+
+def video_id(url: str) -> str:
+    """The id from a watch, youtu.be, embed, shorts or live link, or the id itself."""
+    url = url.strip()
+    if _VIDEO_ID.fullmatch(url):
+        return url
     try:
-        transcripts = YouTubeTranscriptApi().list(match.group(1))
+        parts = urlsplit(url if "://" in url else "https://" + url)
+    except ValueError:
+        raise ToolError(f"'{url}' is not a link to a YouTube video.") from None
+    host = (parts.hostname or "").lower().removeprefix("www.").removeprefix("m.").removeprefix("music.")
+    path = [part for part in parts.path.split("/") if part]
+    candidate = ""
+    if host == "youtu.be" and path:
+        candidate = path[0]
+    elif host in ("youtube.com", "youtube-nocookie.com"):
+        if "v" in (query := parse_qs(parts.query)):
+            candidate = query["v"][0]
+        elif len(path) >= 2 and path[0] in ("embed", "shorts", "live", "v"):
+            candidate = path[1]
+    if not _VIDEO_ID.fullmatch(candidate):
+        raise ToolError(f"'{url}' is not a link to a YouTube video.")
+    return candidate
+
+
+def _fetch(url: str, language: str | None) -> Video:
+    try:
+        transcripts = YouTubeTranscriptApi().list(video_id(url))
+        transcript, translated = choose(transcripts, language)
+        snippets = transcript.fetch().snippets
     except TranscriptsDisabled:
         raise ToolError("Transcripts are disabled for this video.") from None
     except NoTranscriptFound:
         raise ToolError("This video has no transcripts.") from None
-
-    transcript, translated = choose(transcripts, language)
-    snippets = transcript.fetch().snippets
-    code = language if translated else transcript.language_code
+    except CouldNotRetrieveTranscript as exc:  # unavailable, age-restricted, or YouTube blocks this address
+        reason = getattr(exc, "cause", None) or type(exc).__name__
+        raise ToolError(f"YouTube gave no transcript for this video: {str(reason).strip()[:300]}") from None
+    code = (language or transcript.language_code) if translated else transcript.language_code
     return Video([(s.start, s.start + s.duration, s.text.strip()) for s in snippets], code, translated)
 
 

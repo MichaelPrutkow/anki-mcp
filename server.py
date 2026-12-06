@@ -3,8 +3,10 @@
 The plugin runs this file with whatever `python3` there is (it only needs the standard library, Python 3.8 or
 newer). It then starts the server again with a Python that has the server's dependencies:
 
-1. uv, also where apps started from the Dock do not look (their PATH lacks Homebrew and ~/.local/bin).
-2. Otherwise the Python that comes with Anki (inside the app since 26.05, installed by the launcher in 25.07 to
+1. uv, also where apps started from the Dock do not look (their PATH lacks Homebrew and ~/.local/bin). Its
+   environment lives in the plugin's data folder, so a plugin update does not build it again.
+2. Without uv, or if uv cannot set up the environment (no network on the first start, say), the Python that
+   comes with Anki (inside the app since 26.05, installed by the launcher in 25.07 to
    25.09): a venv on it in the plugin's data folder, filled once from requirements.txt (pinned versions with
    hashes, prebuilt wheels only). Nothing is written into Anki's own folders.
 
@@ -104,12 +106,29 @@ def kept_environment() -> dict:
     return {name: value for name, value in os.environ.items() if name.upper() in KEEP or name.startswith(KEEP_PREFIXES)}
 
 
+def uv_environment(uv: Path, env: dict) -> bool:
+    """Let uv install the dependencies, as locked in uv.lock. False if it could not."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA")
+    if data:
+        # The plugin's own folder is new with every version; the data folder stays.
+        env["UV_PROJECT_ENVIRONMENT"] = str(Path(data) / "uv-venv")
+    sync = [str(uv), "sync", "--directory", str(ROOT), "--frozen", "--no-dev", "--quiet"]
+    try:
+        done = subprocess.run(sync, stdout=sys.stderr, env=env, check=False)
+    except OSError:
+        return False
+    return done.returncode == 0
+
+
 def start_again() -> None:
     env = {**kept_environment(), STARTED: "1"}
     uv = find_uv()
-    if uv:
-        args = [str(uv), "run", "--directory", str(ROOT), "--frozen", "--no-dev", "--quiet", str(ROOT / "server.py")]
+    if uv and uv_environment(uv, env):
+        args = [str(uv), "run", "--directory", str(ROOT), "--no-sync", "--quiet", str(ROOT / "server.py")]
         os.execve(str(uv), args, env)
+    if uv:
+        say("uv could not set up the dependencies, trying the Python that comes with Anki")
+        env.pop("UV_PROJECT_ENVIRONMENT", None)
     for python in ANKI_PYTHONS:
         if python.is_file():
             # Python would put __pycache__ folders into Anki.app, which breaks the app's code signature
@@ -117,7 +136,7 @@ def start_again() -> None:
             venv_python = anki_venv(python, env) / "bin/python"
             env["PYTHONPATH"] = str(ROOT / "src")
             os.execve(str(venv_python), [str(venv_python), str(ROOT / "server.py")], env)
-    say("found neither uv nor Anki's own Python. Install uv, or Anki 25.07 or newer in its usual place.")
+    say("found neither a working uv nor Anki's own Python. Install uv, or Anki 25.07 or newer in its usual place.")
     sys.exit(1)
 
 

@@ -1,10 +1,12 @@
 import asyncio
 import difflib
+import re
 import shutil
 import sys
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -13,6 +15,17 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 API_VERSION = 6
 LAUNCH_WAIT_SECONDS = 30
+
+
+def is_local(url: str) -> bool:
+    """Whether a URL points to this computer."""
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class AnkiError(ToolError):
@@ -50,7 +63,10 @@ class AnkiClient:
             return await self._send(payload, timeout)
         except httpx.ConnectError:
             await self._ensure_running()
+        try:
             return await self._send(payload, timeout)
+        except httpx.ConnectError:
+            raise AnkiError(f"AnkiConnect at {self._url} answered and then went away. Is Anki still open?") from None
 
     async def _send(self, payload: dict[str, Any], timeout: float) -> Any:
         try:
@@ -59,6 +75,10 @@ class AnkiClient:
             raise AnkiTimeout(
                 "Anki did not answer in time. Usually a dialog window is open in Anki: ask the user to close it."
             ) from None
+        except httpx.ConnectError:
+            raise  # Anki is not running: _request starts it
+        except httpx.HTTPError as exc:
+            raise AnkiError(f"The connection to Anki broke off ({type(exc).__name__}). Is Anki still open?") from None
         try:
             return response.json()
         except ValueError:
@@ -72,7 +92,7 @@ class AnkiClient:
                 f"AnkiConnect does not answer at {self._url}. Ask the user to start Anki and to check that the "
                 "AnkiConnect add-on is installed."
             )
-            if urlsplit(self._url).hostname not in ("127.0.0.1", "localhost", "::1"):
+            if not is_local(self._url):
                 raise AnkiError(not_running)  # Anki runs on another computer, which this one cannot start
             if sys.platform == "darwin":
                 process = await asyncio.create_subprocess_exec("open", "-ga", "Anki")
@@ -111,11 +131,23 @@ def similar_decks(name: str, decks: Iterable[str]) -> list[str]:
     or a close spelling."""
     want = name.strip().strip(":").lower()
     leaf = want.rsplit("::", 1)[-1]
-    by_lower = {d.lower(): d for d in decks if d.lower() != want}
+    by_lower = {d.lower(): d for d in decks}
     same_leaf = sorted((d for low, d in by_lower.items() if low.rsplit("::", 1)[-1] == leaf), key=len)
     if same_leaf:
         return same_leaf[:3]
     return [by_lower[d] for d in difflib.get_close_matches(want, list(by_lower), n=3, cutoff=0.75)]
+
+
+def canonical_deck(name: str, decks: Iterable[str]) -> str:
+    """The name as Anki will read it. Anki ignores case in deck names: 'math::New' goes into 'Math' if that
+    exists. So the longest part of the path that exists is spelled the way the collection spells it."""
+    by_lower = {d.lower(): d for d in decks}
+    parts = name.strip().split("::")
+    for end in range(len(parts), 0, -1):
+        known = by_lower.get("::".join(parts[:end]).lower())
+        if known:
+            return "::".join([known, *parts[end:]])
+    return name.strip()
 
 
 def deck_query(name: str) -> str:
@@ -144,25 +176,39 @@ IO_STOCK_KIND = 6
 IO_ROLES = {0: "occlusion", 1: "image", 2: "header", 3: "back_extra", 4: "comments"}
 
 
+_SHOWN = re.compile(r"\{\{(?![#^/!])(?:[^{}:]+:)*([^{}:]+)\}\}")  # {{Front}}, {{cloze:Text}}, {{type:Back}}
+
+
+def _front_fields(model: dict[str, Any], names: tuple[str, ...]) -> tuple[str, ...]:
+    """The fields the front of the note type's first card shows, in field order."""
+    templates = sorted(model.get("tmpls") or [], key=lambda t: t.get("ord") or 0)
+    if not templates:
+        return ()
+    shown = {name.strip() for name in _SHOWN.findall(templates[0].get("qfmt") or "")}
+    return tuple(name for name in names if name in shown)
+
+
 @dataclass(frozen=True)
 class NoteType:
     name: str
     kind: Kind
     fields: tuple[str, ...]
     io_fields: dict[str, str] | None = None  # role -> field name, only for Image Occlusion
+    front: tuple[str, ...] = ()  # fields on the front of the first card; empty if the templates are unknown
 
     @classmethod
     def from_anki(cls, model: dict[str, Any]) -> "NoteType":
         flds = sorted(model["flds"], key=lambda f: f["ord"])
         names = tuple(f["name"] for f in flds)
+        front = _front_fields(model, names)
         if model.get("originalStockKind") == IO_STOCK_KIND:
             io_fields = {}
             for f in flds:
                 role = IO_ROLES.get(f["tag"] if f.get("tag") is not None else f["ord"])
                 if role:
                     io_fields[role] = f["name"]
-            return cls(model["name"], "io", names, io_fields)
-        return cls(model["name"], "cloze" if model.get("type") == 1 else "basic", names)
+            return cls(model["name"], "io", names, io_fields, front)
+        return cls(model["name"], "cloze" if model.get("type") == 1 else "basic", names, front=front)
 
     @property
     def label(self) -> str:

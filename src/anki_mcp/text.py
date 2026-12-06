@@ -5,7 +5,10 @@ import re
 
 from anki_mcp.mathjax_names import ENVIRONMENTS, MACROS
 
-_IMAGE = re.compile(r'<img\b[^>]*?\bsrc="([^"]*)"[^>]*>', re.IGNORECASE)
+# src="x", src='x' or src=x: Anki shows all three.
+_SRC = r"""\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"""
+_IMAGE = re.compile(rf"<img\b[^>]*?{_SRC}[^>]*>", re.IGNORECASE)
+IMAGE_SRC = re.compile(rf"(<img\b[^>]*?){_SRC}", re.IGNORECASE)  # group 1: the tag up to its src
 _ANY_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _BREAK = re.compile(r"<br\s*/?>|</(?:div|p|li|ul|ol|pre)>", re.IGNORECASE)
 _ITEM = re.compile(r"<li\b[^>]*>", re.IGNORECASE)
@@ -14,6 +17,11 @@ _SPACE = re.compile(r"[ \t\r\f\v]+")
 _CLOZE = re.compile(r"\{\{c(\d+)::")
 _MATH = re.compile(r"\\\(.*?\\\)|\\\[.*?\\\]", re.DOTALL)
 _CODE = re.compile(r"<(pre|code)\b.*?</\1>", re.DOTALL | re.IGNORECASE)
+
+
+def image_name(m: re.Match[str], at: int = 1) -> str:
+    """The file name an _IMAGE (at=1) or IMAGE_SRC (at=2) match holds, whichever way it was quoted."""
+    return m[at] or m[at + 1] or m[at + 2] or ""
 
 
 def strip_html(value: str) -> str:
@@ -25,7 +33,7 @@ def strip_html(value: str) -> str:
 
 def readable(value: str) -> str:
     """Field content for the chat: line breaks kept, images as [image: name], other markup removed."""
-    text = _IMAGE.sub(lambda m: f"\n[image: {m[1]}]\n", value)
+    text = _IMAGE.sub(lambda m: f"\n[image: {image_name(m)}]\n", value)
     text = _ITEM.sub("\n- ", text)
     text = _TAG.sub("", _BREAK.sub("\n", text))
     lines = (_SPACE.sub(" ", line).strip() for line in html.unescape(text).splitlines())
@@ -55,17 +63,18 @@ _RAW_LT = re.compile(r"<(?!br\s*/?>)", re.IGNORECASE)
 _LONE_LT = re.compile(r"<(?![a-zA-Z/!])")  # cannot start a tag, so it is meant as a character
 
 
-def repair(value: str) -> tuple[str, list[str]]:
+def repair(value: str, newlines: bool = True) -> tuple[str, list[str]]:
     """Give formulas back the backslashes JSON took, and escape a '<' that HTML would misread.
 
-    Returns the field and what was repaired.
+    newlines=False for plain text, where the line breaks of a formula are real: a line that starts with
+    "sim(a, b)" must stay as it is and not become \\nsim. Returns the field and what was repaired.
     """
     repaired: list[str] = []
 
     def restore(m: re.Match[str]) -> str:
         name = _LOST[m[0][0]] + m[1]
         # A real line break can start a line of a long formula: there only names of three letters or more count.
-        if name in MACROS and (m[0][0] != "\n" or len(name) >= 3):
+        if name in MACROS and (m[0][0] != "\n" or (newlines and len(name) >= 3)):
             repaired.append("\\" + name)
             return "\\" + name
         return m[0]
@@ -93,6 +102,7 @@ _DEFINED = re.compile(r"\\(?:(?:re)?newcommand\s*\{?|def\s*|DeclareMathOperator\
 _ENVIRONMENT = re.compile(r"\\(begin|end)\s*\{([^}]*)\}")
 _LEFT_RIGHT = re.compile(r"\\(left|right)(?![a-zA-Z])")
 _ONE_BACKSLASH = re.compile(r"(?<!\\)\\(?=\s)")
+_ROW_BREAK = "\\\\"  # two backslashes
 _CONTROL_LEFT = re.compile(r"[\x08\x0c\r\t]")
 _HTML_TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>")
 _ALLOWED_TAGS = ("br", "b", "i", "ul", "li", "pre", "code", "img")
@@ -192,7 +202,8 @@ def _math_problems(math: str, defined: set[str]) -> list[str]:
     if sides.count("left") != sides.count("right"):
         problems.append("\\left and \\right do not pair up")
     rows = [env.strip() for kind, env in _ENVIRONMENT.findall(math) if kind == "begin"]
-    if any(env not in _SINGLE_ROW for env in rows) and _ONE_BACKSLASH.search(math):
+    # With real row breaks next to it, a lone "\\ " is TeX's explicit space, not a row break that lost a backslash.
+    if any(env not in _SINGLE_ROW for env in rows) and _ROW_BREAK not in math and _ONE_BACKSLASH.search(math):
         problems.append("a single '\\' before a space: a new row is '\\\\' (four backslashes in JSON)")
     if _CONTROL_LEFT.search(math):
         problems.append("a control character in a formula: a LaTeX command lost its backslash in JSON")
@@ -207,7 +218,9 @@ def lint(fields: dict[str, str]) -> list[str]:
     """Formatting slips that Anki accepts but renders wrong."""
     problems = []
     for name, value in fields.items():
-        if value.count("\\(") != value.count("\\)") or value.count("\\[") != value.count("\\]"):
+        # Without the row breaks: "\\\\[4pt]" and "\\\\(" open no formula.
+        bare = value.replace(_ROW_BREAK, "")
+        if bare.count("\\(") != bare.count("\\)") or bare.count("\\[") != bare.count("\\]"):
             problems.append(f"{name}: unbalanced \\( \\) or \\[ \\]")
             continue
         outside = _TAG.sub(" ", _MATH.sub(" ", _CODE.sub(" ", value)))
@@ -279,7 +292,7 @@ def to_markdown(value: str) -> str:
     text = _PRE.sub(lambda m: keep(f"\n\n```\n{html.unescape(_TAG.sub('', m[1])).strip()}\n```\n\n"), value)
     text = _MATH.sub(formula, text)
     text = _CLOZE_DELETION.sub(r"**\1**", text)
-    text = _IMAGE.sub(lambda m: f"![]({m[1]})", text)
+    text = _IMAGE.sub(lambda m: f"![]({image_name(m)})", text)
     text = re.sub(r"</?b\b[^>]*>", "**", text, flags=re.IGNORECASE)
     text = re.sub(r"</?i\b[^>]*>", "*", text, flags=re.IGNORECASE)
     text = _ITEM.sub("\n- ", text)

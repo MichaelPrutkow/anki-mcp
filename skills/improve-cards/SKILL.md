@@ -36,14 +36,18 @@ Cards created by this plugin have the tag `mcp::created`, and each commit adds `
 
 No hits usually means the query is malformed, not that nothing matches.
 
+The result shows the newest 20 matches and names their deck. When it ends with `More with offset=20`, call again with that `offset` to read on.
+
 ## Card numbers
 
-Some users have numbers on their cards. "GBS 37" is the note `"deck:GBS" ">#37<"`; `search_notes` shows the number as `#37`.
+Some users have numbers on their cards. "Biology 37" is the note `"deck:Biology" ">#37<"`; `search_notes` and `stats` show the number as `#37`, and `overview` says which decks are numbered.
 
 - The server adds the numbers and keeps them through `update_notes`. Never write one into a field.
-- `number_cards` switches numbering on for a top-level deck, numbers notes that have none (added by hand, copied) and with `remove` takes the numbers off. Call it only when the user asks for that. When `draft_commit` reports notes without a number, pass it on and let the user decide.
+- `number_cards` switches numbering on for a top-level deck, numbers notes that have none (added by hand, copied) and with `remove` takes the numbers off. Call it only when the user asks for that. When `draft_commit` reports notes without a number, pass it on and let the user decide. If they want no numbers in that deck, `number_cards` with `remove` also stops the reminders for it.
 
-`search_notes` with `save_to` (an absolute path ending in `.md`) writes every match in full into a Markdown file instead of listing it, formulas with `$` and cloze answers in bold: for notes or a summary of a week's cards, without reading them all into the chat.
+## Exporting
+
+`export_notes` writes every match of a search in full into a Markdown file (an absolute path ending in `.md`), formulas with `$` and cloze answers in bold: for notes or a summary of a week's cards, without reading them all into the chat.
 
 ## Finding the cards that do not work
 
@@ -67,11 +71,16 @@ Some users have numbers on their cards. "GBS 37" is the note `"deck:GBS" ">#37<"
 
 - `update_notes` changes fields and keeps the review history. Prefer it to deleting and adding a new card.
 - Send only the fields that change, each with its full new content. Like `draft_add`, it repairs LaTeX that lost a backslash in JSON and lists formatting problems.
-- Notes without the tag `mcp::created` were written by the user, and `update_notes` needs `force=true` for them.
+- Keep every cloze number of a cloze note. A number that disappears leaves an empty card behind, which only the user can remove in Anki, and `update_notes` warns about it: put the number back unless the user wanted that card gone.
+- Notes without the tag `mcp::created` were written by the user, and `update_notes` needs `force=true` for them. Their client then also asks them in a dialog; if they decline there, nothing was changed.
   - If the user asked you to fix this particular note ("in my card on eigenvalues the sign is wrong, fix it"), that request is their OK: change it with `force=true` right away. In the report, show the new text, say that it was their own note, and give the batch id for `undo`.
   - Changes you come up with yourself, for example after `stats` or during a cleanup, need the user's OK first: propose them and wait, as in "Finding the cards that do not work".
 - The formatting rules of the `create-cards` skill apply to every field you write.
 - To add a picture to an existing card, make it with the tools from the `visuals` skill and put its `<img>` tag into the field.
+
+## Tags, decks and suspending
+
+`organize_notes` adds and removes tags, moves all cards of notes to another deck, and suspends cards or brings them back (`suspend=false`). Fields and review history stay as they are. Suspending is the gentle alternative to deleting a card the user does not want to see for now. For the user's own notes it needs `force=true`, under the same rule as `update_notes`.
 
 ## Deleting
 
@@ -79,5 +88,6 @@ Delete a card only when it should not exist at all, and ask the user first. `del
 
 ## Undoing
 
-- `draft_commit`, `update_notes`, `delete_notes`, `number_cards` and `math_css` return a batch id. `undo` with that id deletes the notes a commit added, restores the fields `update_notes` or `number_cards` changed, adds deleted notes back as new cards, or removes the formula CSS.
-- Notes the user studied or edited since are left alone and listed. For a commit, `undo` with `force=true` deletes them too, review history included: only when the user says so.
+- `draft_commit`, `update_notes`, `organize_notes`, `delete_notes`, `number_cards` and `math_css` return a batch id. `undo` with that id deletes the notes a commit added, restores the fields `update_notes` or `number_cards` changed, takes back tags, moves and suspensions, adds deleted notes back as new cards, or removes the formula CSS.
+- Notes the user studied or edited since are left alone and listed. `undo` with `force=true` takes them too: for a commit it deletes them, review history included, for an update it overwrites what was changed since. Only when the user says so.
+- If `undo` reports notes Anki did not save (usually one is open in Anki's editor), call it again once the cause is gone: it then does only what is left.

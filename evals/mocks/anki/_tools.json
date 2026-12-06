@@ -3,7 +3,7 @@
   {
    "name": "stage_image",
    "title": "Save an image for a card",
-   "description": "Save an image file, a PDF figure or part of a PDF page for a card and return its <img> tag.\n\nThe image goes into the user's images folder; Anki gets a copy with draft_commit. Look at the returned thumbnail.\n",
+   "description": "Save an image file, a PDF figure or part of a PDF page for a card and return its <img> tag.\n\nThe image goes into the user's images folder; Anki gets a copy with draft_commit. Look at the returned thumbnail.",
    "inputSchema": {
     "properties": {
      "source": {
@@ -70,10 +70,10 @@
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
-    "openWorldHint": false
+    "openWorldHint": true
    }
   },
   {
@@ -116,7 +116,7 @@
   {
    "name": "render_graph",
    "title": "Draw a graph",
-   "description": "Draw a graph, tree or automaton with Graphviz and return its <img> tag for a card field.\n\nThe image goes into the user's images folder. Node labels can be hidden later with draft_add_occlusion.\n",
+   "description": "Draw a graph, tree or automaton with Graphviz and return its <img> tag for a card field.\n\nThe image goes into the user's images folder. Node labels can be hidden later with draft_add_occlusion.",
    "inputSchema": {
     "properties": {
      "dot": {
@@ -138,7 +138,7 @@
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
@@ -177,7 +177,7 @@
   {
    "name": "search_notes",
    "title": "Search notes",
-   "description": "Find notes with Anki's search syntax. One line per note, newest first, or all of them into a Markdown file.\n\nA card number shows as #37 after the note type. Find that card with '\"deck:Name\" \">#37<\"'.\n",
+   "description": "Find notes with Anki's search syntax. One line per note, newest first. export_notes writes them to a file.\n\nA card number shows as #37 after the note type. Find that card with '\"deck:Name\" \">#37<\"'.",
    "inputSchema": {
     "properties": {
      "query": {
@@ -216,18 +216,12 @@
       "title": "Max Chars",
       "type": "integer"
      },
-     "save_to": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "description": "Instead of listing: write every match (up to 2000) in full as Markdown to this file, an absolute path ending in .md, e.g. for notes or a summary",
-      "title": "Save To"
+     "offset": {
+      "default": 0,
+      "description": "Skip this many of the newest matches, to read on",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      }
     },
     "required": [
@@ -244,9 +238,40 @@
    }
   },
   {
+   "name": "export_notes",
+   "title": "Export notes to a Markdown file",
+   "description": "Write every note that matches an Anki search (up to 2000) in full to a Markdown file, oldest first: for a\nsummary, lecture notes or a printout. Formulas stand between $, cloze answers are bold.\n\nWrites a new file, or over a file this tool wrote before, never over anything else.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "description": "Anki search, e.g. 'deck:GAD'",
+      "title": "Query",
+      "type": "string"
+     },
+     "path": {
+      "description": "File to write: an absolute path on the user's computer ending in .md",
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query",
+     "path"
+    ],
+    "title": "export_notesArguments",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "update_notes",
    "title": "Update notes",
-   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nNotes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst. Returns a batch id for undo.\n",
+   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nNotes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.",
    "inputSchema": {
     "properties": {
      "updates": {
@@ -298,9 +323,102 @@
    }
   },
   {
+   "name": "organize_notes",
+   "title": "Tag, move or suspend notes",
+   "description": "Tag notes, move them to another deck, or suspend their cards so they are not asked for now.\n\nFields and review history stay as they are. Notes not created by this plugin need force=true: only for a\nchange the user asked for. Returns a batch id for undo.",
+   "inputSchema": {
+    "properties": {
+     "note_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Note Ids",
+      "type": "array"
+     },
+     "add_tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Tags to add, e.g. ['exam::2026']",
+      "title": "Add Tags"
+     },
+     "remove_tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Tags to take off",
+      "title": "Remove Tags"
+     },
+     "deck": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Move all cards of the notes to this deck (full name). Created if missing",
+      "title": "Deck"
+     },
+     "suspend": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "true: suspend all cards of the notes. false: bring them back",
+      "title": "Suspend"
+     },
+     "force": {
+      "default": false,
+      "description": "Needed for notes the user wrote: only for a change the user asked for",
+      "title": "Force",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "note_ids"
+    ],
+    "title": "organize_notesArguments",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "delete_notes",
    "title": "Delete notes",
-   "description": "Delete notes created by this plugin. Their review history is lost for good.\n\nOnly for cards that should not exist at all; fix wrong cards with update_notes instead. The user confirms in a\ndialog where their client can show one. Returns a batch id: undo adds the notes back with their fields, tags and\ndeck, but without the review history.\n",
+   "description": "Delete notes created by this plugin. Their review history is lost for good.\n\nOnly for cards that should not exist at all; fix wrong cards with update_notes instead. The user confirms in a\ndialog where their client can show one. Returns a batch id: undo adds the notes back with their fields, tags and\ndeck, but without the review history.",
    "inputSchema": {
     "properties": {
      "note_ids": {
@@ -329,16 +447,17 @@
   {
    "name": "undo",
    "title": "Undo a batch",
-   "description": "Revert a draft_commit, update_notes, delete_notes, number_cards or math_css by its batch id: added notes\nare deleted, changed fields and styling restored, deleted notes added back without their review history.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms deleting\nthem in a dialog where their client can show one.\n",
+   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
    "inputSchema": {
     "properties": {
      "batch_id": {
+      "description": "As the tool that made the change returned it, e.g. '1a2b3c4d'",
       "title": "Batch Id",
       "type": "string"
      },
      "force": {
       "default": false,
-      "description": "Commits only: also delete notes studied or edited since, with their history. Ask first",
+      "description": "Also undo what the user studied or edited since: a commit's notes are deleted with their review history, changed notes get their old text back. Ask the user first",
       "title": "Force",
       "type": "boolean"
      }
@@ -359,9 +478,8 @@
   {
    "name": "number_cards",
    "title": "Number cards",
-   "description": "Put a small number (#1, #2, ...) on every note of a deck, so the user can name a card: \"GBS 37 is vague\".\nFrom then on draft_commit numbers new notes of the deck by itself.\n\nOnly when the user asks for card numbers. Safe to run again: it numbers the notes that have none (added by\nhand in Anki, say) and gives a copied note a new number. Existing numbers never change. Returns a batch id\nfor undo.\n",
+   "description": "Put a small number (#1, #2, ...) on every note of a deck, so the user can name a card: \"Biology 37 is vague\".\nFrom then on draft_commit numbers new notes of the deck by itself.\n\nOnly when the user asks for card numbers. Safe to run again: it numbers the notes that have none (added by\nhand in Anki, say) and gives a copied note a new number. Existing numbers never change. Returns a batch id\nfor undo.",
    "inputSchema": {
-    "type": "object",
     "properties": {
      "deck": {
       "description": "A top-level deck. Its subdecks are numbered with it",
@@ -378,7 +496,8 @@
     "required": [
      "deck"
     ],
-    "title": "number_cardsArguments"
+    "title": "number_cardsArguments",
+    "type": "object"
    },
    "annotations": {
     "readOnlyHint": false,
@@ -435,7 +554,7 @@
   {
    "name": "stats",
    "title": "Study statistics",
-   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: ranked by again rate, lapses and FSRS difficulty, with flags that hint at the cause.\n",
+   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: ranked by again rate, lapses and FSRS difficulty, with flags that hint at the cause.",
    "inputSchema": {
     "properties": {
      "scope": {
@@ -473,7 +592,7 @@
   {
    "name": "draft_add",
    "title": "Add cards to a draft",
-   "description": "Check cards against Anki and add them to a draft. Nothing is written to Anki.\n\nPass 'cards', or 'cards_text' for cards with LaTeX. LaTeX that lost a backslash in JSON is repaired.\nReturns the cards as text to show the user (no HTML, &amp; shows as &). If any card has a problem,\nnone is added and every problem is listed.\n",
+   "description": "Check cards against Anki and add them to a draft. Nothing is written to Anki.\n\nPass 'cards', or 'cards_text' for cards with LaTeX. LaTeX that lost a backslash in JSON is repaired.\nReturns the cards as text to show the user (no HTML, &amp; shows as &). If any card has a problem,\nnone is added and every problem is listed.",
    "inputSchema": {
     "properties": {
      "cards": {
@@ -640,7 +759,7 @@
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
@@ -649,7 +768,7 @@
   {
    "name": "draft_add_occlusion",
    "title": "Add an image occlusion card to a draft",
-   "description": "Add an Image Occlusion note (Anki 23.10+) to a draft. Each mask, or each group of masks, becomes one card.\n\nReturns the image with the masks drawn in. Check that every mask covers exactly its label.\n",
+   "description": "Add an Image Occlusion note (Anki 23.10+) to a draft. Each mask, or each group of masks, becomes one card.\n\nReturns the image with the masks drawn in. Check that every mask covers exactly its label.",
    "inputSchema": {
     "properties": {
      "image": {
@@ -694,6 +813,7 @@
         "group": {
          "anyOf": [
           {
+           "minimum": 1,
            "type": "integer"
           },
           {
@@ -701,7 +821,7 @@
           }
          ],
          "default": null,
-         "description": "Masks with the same group are asked together on one card",
+         "description": "Masks with the same group (1, 2, ...) are asked together on one card",
          "title": "Group"
         }
        },
@@ -785,6 +905,19 @@
       "default": null,
       "description": "A short name for the draft",
       "title": "Title"
+     },
+     "note_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Only if the collection has several Image Occlusion note types: the one to use",
+      "title": "Note Type"
      }
     },
     "required": [
@@ -795,7 +928,7 @@
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
@@ -804,7 +937,7 @@
   {
    "name": "draft_edit",
    "title": "Change cards in a draft",
-   "description": "Change, move or remove cards of a draft by number, or find and replace across all its cards.\n\nSend only the fields that change; the others stay. Returns the changed cards as text to show the user.\n",
+   "description": "Change, move or remove cards of a draft by number, or find and replace across all its cards.\n\nSend only the fields that change; the others stay. Returns the changed cards as text to show the user.",
    "inputSchema": {
     "properties": {
      "draft_id": {
@@ -865,6 +998,32 @@
            "default": null,
            "description": "Moves the card to this deck (full name)",
            "title": "Deck"
+          },
+          "note_type": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null,
+           "description": "Changes the note type. Send all fields with it, under the new type's names",
+           "title": "Note Type"
+          },
+          "allow_duplicate": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null,
+           "description": "true: keep the card although its first field already exists in Anki",
+           "title": "Allow Duplicate"
           },
           "remove": {
            "default": false,
@@ -975,7 +1134,7 @@
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
@@ -1030,7 +1189,7 @@
   {
    "name": "draft_commit",
    "title": "Add draft cards to Anki",
-   "description": "Add the cards the user approved to Anki. Missing decks are created. Returns a batch id for undo.\n\nCards that fail stay in the draft with the reason. The draft is deleted when no cards are left.\n",
+   "description": "Add the cards the user approved to Anki. Missing decks are created. Returns a batch id for undo.\n\nCards that fail stay in the draft with the reason. The draft is deleted when no cards are left.",
    "inputSchema": {
     "properties": {
      "draft_id": {
@@ -1077,7 +1236,7 @@
   {
    "name": "youtube_transcript",
    "title": "YouTube transcript",
-   "description": "Read the transcript of a YouTube video, in the video's own language unless another is asked for.\n\nA long video returns a timestamped outline instead; call again with 'intervals' to read the parts that matter.\n",
+   "description": "Read the transcript of a YouTube video, in the video's own language unless another is asked for.\n\nA long video returns a timestamped outline instead; call again with 'intervals' to read the parts that matter.",
    "inputSchema": {
     "properties": {
      "url": {

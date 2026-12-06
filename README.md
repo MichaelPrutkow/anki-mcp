@@ -35,7 +35,7 @@ name, even with pictures where it makes sense!
   exam, exercise sheet and lecture, rank the topics by how often the exams ask them, then write, illustrate
   and audit the cards. You approve the plan before any card is written.
 - **Parallel sessions:** several sessions can write to the same collection at once, also while you review.
-- **Card numbers:** optional small `#37` on every note, to refer to a card as "GBS 37". Counted per
+- **Card numbers:** optional small `#37` on every note, to refer to a card as "Biology 37". Counted per
   top-level deck and never reassigned.
 - **Undo:** every change gets a batch id.
 
@@ -91,15 +91,17 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 
 | Tool | |
 | --- | --- |
-| `overview`, `search_notes`, `stats` | read decks, notes, review stats |
-| `draft_add`, `draft_add_occlusion`, `draft_edit`, `draft_show` | build and review a draft |
-| `stage_image`, `pdf_figures`, `render_graph` | pictures |
-| `youtube_transcript` | transcript or outline of a video |
-| `draft_commit`, `update_notes`, `delete_notes`, `number_cards`, `math_css`, `undo`, `sync` | write |
+| `overview`, `search_notes`, `stats`, `draft_show` | read decks, notes, review stats, drafts |
+| `pdf_figures`, `youtube_transcript` | find figures in a PDF, read a video's transcript or outline |
+| `draft_add`, `draft_add_occlusion`, `draft_edit` | build a draft |
+| `stage_image`, `render_graph` | pictures |
+| `export_notes` | notes as a Markdown file |
+| `draft_commit`, `update_notes`, `organize_notes`, `delete_notes`, `number_cards`, `math_css`, `undo`, `sync` | write to Anki |
 
-Only the tools in the last row change the collection. Notes the plugin did not create are never deleted,
-and are edited only on request or after approval. The only files it opens are images, PDFs and its own
-Markdown exports.
+Only the tools in the last row change the collection. The two rows at the top change nothing at all; the
+ones in between write drafts, pictures and exports to your disk, so your client may ask before it runs
+them. Notes the plugin did not create are never deleted, and are changed only on request or after
+approval. The only files it opens are images, PDFs and its own Markdown exports.
 
 ## Other MCP clients
 
@@ -117,6 +119,19 @@ cd anki-mcp && uv sync --no-dev
     "anki": {
       "command": "uv",
       "args": ["run", "--directory", "/absolute/path/to/anki-mcp", "--no-dev", "-m", "anki_mcp"]
+    }
+  }
+}
+```
+
+Or without a checkout, straight from GitHub:
+
+```json
+{
+  "mcpServers": {
+    "anki": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/MichaelPrutkow/anki-mcp", "anki-mcp"]
     }
   }
 }

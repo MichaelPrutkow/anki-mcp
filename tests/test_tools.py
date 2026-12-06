@@ -1,10 +1,13 @@
+import asyncio
 import json
+import os
 import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fake_anki import FakeAnki
 from mcp import types
@@ -12,7 +15,11 @@ from mcp.client import Client
 from PIL import Image, ImageDraw
 
 from anki_mcp import numbering
+from anki_mcp.drafts import DraftStore
+from anki_mcp.files import locked
+from anki_mcp.images import ImageStore
 from anki_mcp.server import mcp
+from anki_mcp.stats import CardStats, score
 from anki_mcp.text import lint, readable
 
 pytestmark = pytest.mark.anyio
@@ -207,9 +214,23 @@ async def test_graph_and_occlusion(client: Client, tmp_path: Path) -> None:
 
     masks = [{"label": "Kammer"}, {"label": "Aorta", "group": 5}, {"region": [0.1, 0.1, 0.3, 0.2], "group": 5}]
     text = await call(client, "draft_add_occlusion", image="herz.png", masks=masks, header="Blutfluss", deck="Math")
-    assert "Image Occlusion (3 masks, 2 cards, all hidden, one asked), masks drawn in herz-masks.png" in text
+    assert "Image Occlusion (3 masks, 2 cards, all hidden, one asked), masks drawn in previews/herz-masks-" in text
     assert "Header: Blutfluss" in text and "Occlusion:" not in text
-    assert (tmp_path / IMAGES / "herz-masks.png").exists()
+    [preview] = (tmp_path / IMAGES / "previews").iterdir()
+    assert f"previews/{preview.name}" in text
+
+    # a second card on the same image has its own picture of the masks
+    text = await call(client, "draft_add_occlusion", image="herz.png", masks=[{"label": "Vorhof"}], deck="Math")
+    assert len(list((tmp_path / IMAGES / "previews").iterdir())) == 2
+    # and the draft it started takes other cards once they name their note type
+    draft = draft_id(text)
+    assert "Pass 'note_type'" in await fails(client, "draft_add", cards=[BASIC], draft_id=draft)
+    assert "added #2" in await call(client, "draft_add", cards=[BASIC], draft_id=draft, note_type="Basic")
+    other = {"fields": {"Front": "Und danach?", "Back": "Aorta"}}
+    assert "added #3" in await call(client, "draft_add", cards=[other], draft_id=draft)
+
+    text = await fails(client, "draft_add_occlusion", image="herz.png", masks=[{"label": "Kammer", "group": 0}])
+    assert "group" in text
 
     text = await fails(client, "draft_add_occlusion", image="herz.png", masks=[{"label": "Lunge"}], deck="Math")
     assert "label 'Lunge' not found. Labels on the image: Aorta, Kammer, Vorhof" in text
@@ -328,15 +349,26 @@ async def test_tags_show_on_every_card_and_apply_per_call(client: Client, anki: 
     assert tags == ["extra", "kap3", "kap3", "woche3"]
 
 
-async def test_drafts_from_before_keep_their_tags(client: Client, anki: FakeAnki, tmp_path: Path) -> None:
-    card = {"n": 1, "deck": "Math", "note_type": "Basic", "fields": {"Front": "Alt", "Back": "a"}, "tags": ["eigen"]}
-    old = {"id": "d_01d000", "deck": "Math", "note_type": "Basic", "tags": ["alt"], "next_n": 2, "cards": [card]}
-    old["updated"] = datetime.now(UTC).isoformat()
-    (tmp_path / ".anki-mcp" / "drafts" / "d_01d000.json").write_text(json.dumps(old))
-    assert "Tags: alt eigen" in await call(client, "draft_show", draft_id="d_01d000")
-    await call(client, "draft_commit", draft_id="d_01d000")
-    [note] = anki.notes.values()
-    assert note["tags"][:2] == ["alt", "eigen"]
+def saved_draft(tmp_path: Path, draft: str, cards: list[dict[str, Any]], **values: Any) -> None:
+    """A draft file as an earlier session left it."""
+    stored = {"id": draft, "deck": "Math", "note_type": "Basic", "next_n": len(cards) + 1, "cards": cards, **values}
+    stored["updated"] = datetime.now(UTC).isoformat()
+    (tmp_path / ".anki-mcp" / "drafts" / f"{draft}.json").write_text(json.dumps(stored))
+
+
+async def test_a_draft_survives_a_note_type_that_is_gone(client: Client, anki: FakeAnki, tmp_path: Path) -> None:
+    gone = {"n": 1, "deck": "Math", "note_type": "Basic (old)", "fields": {"Front": "Alt", "Back": "a"}}
+    fine = {"n": 2, "deck": "Math", "note_type": "Basic", "fields": {"Front": "Neu", "Back": "b"}}
+    saved_draft(tmp_path, "d_01d000", [gone, fine], version=2)  # a field drafts had before, ignored now
+    assert "#1 Basic (old)" in await call(client, "draft_show", draft_id="d_01d000")
+    assert "has no card #9. It has #1-#2" in await fails(client, "draft_show", draft_id="d_01d000", cards=[9])
+    assert "added #3" in await call(client, "draft_add", cards=[BASIC], draft_id="d_01d000")
+    text = await call(client, "draft_commit", draft_id="d_01d000")
+    assert "Added 2 cards" in text and "#1: Note type 'Basic (old)' does not exist" in text
+    edit = {"card": 1, "note_type": "Basic", "fields": {"Front": "Alt", "Back": "a"}}
+    await call(client, "draft_edit", draft_id="d_01d000", edits=[edit])
+    assert "Added 1 card" in await call(client, "draft_commit", draft_id="d_01d000")
+    assert len(anki.notes) == 3
 
 
 async def test_a_stale_deck_path_points_to_the_deck_that_exists(client: Client, anki: FakeAnki) -> None:
@@ -411,15 +443,16 @@ async def test_notes_export_as_markdown(client: Client, tmp_path: Path) -> None:
     text = await call(client, "draft_add", cards=[BASIC, CLOZE], deck="Math", note_type="Basic", tags=["kap3"])
     await call(client, "draft_commit", draft_id=draft_id(text))
     target = tmp_path / "karten.md"
-    assert "Wrote 2 notes" in await call(client, "search_notes", query="tag:kap3", save_to=str(target))
+    assert "Wrote 2 notes" in await call(client, "export_notes", query="tag:kap3", path=str(target))
     markdown = target.read_text()
     assert "**Front:** Warum ist $Q$ invertierbar?" in markdown
     assert "**Text:** Eine Äquivalenzrelation ist **reflexiv** und **symmetrisch**" in markdown
     assert "tags kap3" in markdown and "mcp::" not in markdown
-    assert "Wrote 2 notes" in await call(client, "search_notes", query="tag:kap3", save_to=str(target))
+    assert "Wrote 2 notes" in await call(client, "export_notes", query="tag:kap3", path=str(target))
     (tmp_path / "eigen.md").write_text("meine Notizen")
-    text = await fails(client, "search_notes", query="tag:kap3", save_to=str(tmp_path / "eigen.md"))
+    text = await fails(client, "export_notes", query="tag:kap3", path=str(tmp_path / "eigen.md"))
     assert "was not written by this tool" in text
+    assert "no file was written" in await call(client, "export_notes", query="tag:nope", path=str(target))
 
 
 async def test_math_css_is_added_once_and_undone(client: Client, anki: FakeAnki) -> None:
@@ -679,3 +712,379 @@ async def test_undo_of_switching_on_switches_off(client: Client, anki: FakeAnki)
     assert front(anki, nid) == "mine"
     await add(client, "not numbered")
     assert number_of(anki, newest(anki)) is None
+
+
+# --- what the tools promise ----------------------------------------------------------
+
+
+async def test_tools_say_honestly_what_they_change(client: Client) -> None:
+    # Clients run read-only tools without asking and several at once, so only tools that write nothing may say so.
+    tools = {tool.name: tool.annotations for tool in (await client.list_tools()).tools}
+    read_only = {name for name, annotations in tools.items() if annotations.read_only_hint}
+    assert read_only == {"overview", "search_notes", "stats", "draft_show", "pdf_figures", "youtube_transcript"}
+    assert not any(tools[name].destructive_hint for name in ("draft_add", "draft_edit", "stage_image", "export_notes"))
+    assert tools["stage_image"].open_world_hint and not tools["render_graph"].open_world_hint
+
+
+async def test_a_proxy_stays_out_of_the_way_to_anki_on_this_computer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    made: list[dict[str, Any]] = []
+    real_client = httpx.AsyncClient
+
+    def client_for_anki(**kwargs: Any) -> httpx.AsyncClient:
+        made.append(kwargs)
+        return real_client(transport=FakeAnki().transport(), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_for_anki)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for url in ("http://localhost:8765", "http://192.168.1.5:8765"):
+        monkeypatch.setenv("ANKI_CONNECT_URL", url)
+        async with Client(mcp) as client:
+            await client.list_tools()
+    assert [kwargs["trust_env"] for kwargs in made] == [False, True]
+
+
+async def test_undo_takes_nothing_but_a_batch_id(client: Client, anki: FakeAnki) -> None:
+    # The id becomes part of an Anki search, where "x OR deck:*" would mean every note of the collection.
+    nid = anki.add_user_note("mine", "b")
+    for forged in ("x OR deck:*", "*", "0badc0de OR deck:*", "0BADC0DE", ""):
+        assert "is not a batch id" in await fails(client, "undo", batch_id=forged)
+    assert nid in anki.notes
+    assert "There is no batch '0badc0de'" in await fails(client, "undo", batch_id=" 0badc0de ")
+
+
+async def test_graphs_cannot_read_files(client: Client) -> None:
+    label = '<<TABLE><TR><TD><IMG SRC="/etc/passwd"/></TD></TR></TABLE>>'
+    for dot in ('digraph { a [image="/etc/passwd"] }', f"digraph {{ a [label={label}] }}"):
+        assert "is not allowed" in await fails(client, "render_graph", dot=dot, name="x")
+
+
+# --- pictures ------------------------------------------------------------------------
+
+
+async def test_transparent_pictures_get_a_white_background(client: Client, tmp_path: Path) -> None:
+    picture = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    ImageDraw.Draw(picture).line((40, 100, 160, 100), fill=(0, 0, 0, 255), width=6)
+    picture.save(tmp_path / "drawing.png")
+    await call(client, "stage_image", source=str(tmp_path / "drawing.png"), name="drawing")
+    with Image.open(tmp_path / IMAGES / "drawing.png") as saved:
+        assert saved.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
+        assert saved.size == (120 + 16 + 1, 6 + 16)  # cut down to the line and a margin
+
+
+async def test_a_photo_stays_a_jpeg(client: Client, tmp_path: Path) -> None:
+    Image.effect_noise((400, 300), 60).convert("RGB").save(tmp_path / "foto.jpg", quality=90)
+    text = await call(client, "stage_image", source=str(tmp_path / "foto.jpg"), name="foto")
+    assert "Saved foto.jpg" in text and '<img src="foto.jpg">' in text
+    as_png = tmp_path / "foto.png"
+    with Image.open(tmp_path / IMAGES / "foto.jpg") as saved:
+        saved.save(as_png)
+    assert (tmp_path / IMAGES / "foto.jpg").stat().st_size < as_png.stat().st_size / 2
+
+
+async def test_images_count_however_they_are_quoted_and_wherever_they_are(
+    client: Client, anki: FakeAnki, tmp_path: Path
+) -> None:
+    Image.new("RGB", (60, 40), "red").save(tmp_path / "rot.png")
+    await call(client, "stage_image", source=str(tmp_path / "rot.png"), name="rot")
+    anki.media["alt.png"] = b"already in Anki"
+    card = {"fields": {"Front": "Welche Farbe?", "Back": "<img src='rot.png'> <img src=alt.png>"}}
+    text = await call(client, "draft_add", cards=[card], deck="Math", note_type="Basic")
+    assert "[image: rot.png]" in text and "[image: alt.png]" in text
+    missing = {"fields": {"Front": "Und hier?", "Back": "<img src='fehlt.png'>"}}
+    assert "no image fehlt.png" in await fails(client, "draft_add", cards=[missing], deck="Math", note_type="Basic")
+
+    await call(client, "draft_commit", draft_id=draft_id(text))
+    assert "rot.png" in anki.media and anki.media["alt.png"] == b"already in Anki"
+    [note] = anki.notes.values()
+    assert note["fields"]["Back"]["value"] == '<img src="rot.png"> <img src=alt.png>'
+
+
+async def test_an_image_deleted_before_the_commit_holds_back_only_its_card(
+    client: Client, anki: FakeAnki, tmp_path: Path
+) -> None:
+    Image.new("RGB", (60, 40), "red").save(tmp_path / "weg.png")
+    await call(client, "stage_image", source=str(tmp_path / "weg.png"), name="weg")
+    cards = [{"fields": {"Front": "Mit Bild", "Back": '<img src="weg.png">'}}, BASIC]
+    draft = draft_id(await call(client, "draft_add", cards=cards, deck="Math", note_type="Basic"))
+    (tmp_path / IMAGES / "weg.png").unlink()
+    text = await call(client, "draft_commit", draft_id=draft)
+    assert "Added 1 card" in text and "#1: the image weg.png is no longer in" in text
+    assert len(anki.notes) == 1
+
+
+def test_startup_clears_what_nothing_uses_any_more(tmp_path: Path) -> None:
+    drafts = tmp_path / "drafts"
+    drafts.mkdir()
+    (drafts / "d_abc123.lock").touch()  # the lock of a draft that is gone
+    half_written = drafts / "d_abc123.json.1a2b3c4d.tmp"
+    half_written.touch()
+    os.utime(half_written, (0, 0))
+    DraftStore(drafts)
+    assert list(drafts.iterdir()) == []
+
+    store = ImageStore(tmp_path / "pictures")
+    gone = store.save(Image.new("RGB", (10, 10)), "herz", labels=[{"text": "Aorta"}])
+    kept = store.save(Image.new("RGB", (10, 10), "red"), "lunge", labels=[{"text": "Bronchus"}])
+    old = store.save_preview(Image.new("RGB", (10, 10)), "herz-masks-0001.png")
+    new = store.save_preview(Image.new("RGB", (10, 10)), "herz-masks-0002.png")
+    os.utime(old, (0, 0))
+    gone.path.unlink()
+    store.tidy()
+    assert not old.exists() and new.exists() and kept.path.exists()
+    assert [file.name for file in (tmp_path / "pictures" / ".labels").iterdir()] == ["lunge.png.json"]
+
+
+async def test_a_lock_file_lets_one_server_in_at_a_time(tmp_path: Path) -> None:
+    order = []
+
+    async def another_server() -> None:
+        async with locked(tmp_path / "numbering.lock"):
+            order.append("second")
+
+    async with locked(tmp_path / "numbering.lock"):
+        waiting = asyncio.create_task(another_server())
+        await asyncio.sleep(0.1)
+        order.append("first")
+    await waiting
+    assert order == ["first", "second"]
+
+
+# --- decks, line breaks and what goes wrong on the way into Anki ---------------------
+
+
+async def test_deck_names_are_spelled_as_anki_spells_them(client: Client, anki: FakeAnki) -> None:
+    # Anki ignores case in deck names: "math::analysis" is "Math::Analysis", and "MATH::Neu" a new deck in "Math".
+    text = await call(client, "draft_add", cards=[BASIC], deck="math::analysis", note_type="Basic")
+    assert "deck Math::Analysis" in text and "New deck" not in text
+    other = {"fields": {"Front": "Neu?", "Back": "ja"}, "deck": "MATH::Neu"}
+    more = await call(client, "draft_add", cards=[other], draft_id=draft_id(text))
+    assert "New deck, created by draft_commit: Math::Neu" in more
+    await call(client, "draft_commit", draft_id=draft_id(text))
+    assert sorted(note["deck"] for note in anki.notes.values()) == ["Math::Analysis", "Math::Neu"]
+    assert "numbered 2 notes" in await call(client, "number_cards", deck="math")
+
+
+async def test_a_deck_is_only_created_for_a_card_that_is_added(client: Client, anki: FakeAnki) -> None:
+    card = {"fields": {"Front": "Schon da", "Back": "b"}}
+    draft = draft_id(await call(client, "draft_add", cards=[card], deck="Physik", note_type="Basic"))
+    anki.add_user_note("Schon da", "b")
+    assert "Nothing was added" in await call(client, "draft_commit", draft_id=draft)
+    assert "Physik" not in anki.decks
+
+
+async def test_line_breaks_become_br_and_formulas_keep_theirs(client: Client, anki: FakeAnki) -> None:
+    card = {"fields": {"Front": "Zwei Zeilen?", "Back": "eins\nzwei"}}
+    text = await call(client, "draft_add", cards=[card], deck="Math", note_type="Basic")
+    draft = draft_id(text)
+    assert "#1 Back line breaks as <br>" in text
+    # In plain text a line of a formula may start with "sim": that is not \nsim with its backslash lost.
+    plain = "## Basic\nFront: Wann sind sie gleich?\nBack: \\[x\nsim(a, b) = 1\\]\n"
+    assert "Repaired" not in await call(client, "draft_add", cards_text=plain, draft_id=draft)
+    edit = {"card": 2, "fields": {"Front": "Wann sind a und b gleich?"}}
+    assert "Repaired" not in await call(client, "draft_edit", draft_id=draft, edits=[edit])
+    await call(client, "draft_commit", draft_id=draft)
+    backs = [anki.notes[nid]["fields"]["Back"]["value"] for nid in sorted(anki.notes)]
+    assert backs == ["eins<br>zwei", "\\[x\nsim(a, b) = 1\\]"]
+
+
+async def test_cards_added_before_anki_stopped_answering_are_not_lost(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    draft = draft_id(await call(client, "draft_add", cards=[BASIC, CLOZE], deck="Math", note_type="Basic"))
+    anki.times_out_once = "multi"  # the notes are added, but the answer does not arrive in time
+    text = await call(client, "draft_commit", draft_id=draft)
+    assert "Added 2 cards" in text and "is finished and was deleted" in text
+    assert "Card numbers: #1 is Math #1, #2 is Math #2" in text
+    assert "deleted 2 notes" in await call(client, "undo", batch_id=batch_id(text))
+
+
+async def test_a_card_may_be_a_duplicate_if_the_user_says_so(client: Client, anki: FakeAnki) -> None:
+    card = {"fields": {"Front": "Doppelt", "Back": "b"}}
+    draft = draft_id(await call(client, "draft_add", cards=[card], deck="Math", note_type="Basic"))
+    anki.add_user_note("Doppelt", "b")
+    assert "duplicate" in await call(client, "draft_commit", draft_id=draft)
+    await call(client, "draft_edit", draft_id=draft, edits=[{"card": 1, "allow_duplicate": True}])
+    assert "Added 1 card" in await call(client, "draft_commit", draft_id=draft)
+
+
+# --- existing notes ------------------------------------------------------------------
+
+
+async def test_search_reads_on_and_names_the_decks(client: Client, anki: FakeAnki) -> None:
+    await add(client, "eins", "zwei", deck="Math")
+    await add(client, "drei")
+    text = await call(client, "search_notes", query="deck:Math", limit=2)
+    assert "3 notes match 'deck:Math', showing the newest 2:" in text
+    assert "Front: drei | Back: b | deck: Math::Analysis" in text and text.endswith("More with offset=2.")
+    text = await call(client, "search_notes", query="deck:Math", limit=2, offset=2)
+    assert "showing 3 to 3, newest first, all in deck Math:" in text and "| deck:" not in text
+    assert "none after the first 5" in await call(client, "search_notes", query="deck:Math", offset=5)
+
+
+async def test_update_skips_what_is_unchanged_and_warns_of_lost_clozes(client: Client, anki: FakeAnki) -> None:
+    text = await call(client, "draft_add", cards=[BASIC, CLOZE], deck="Math", note_type="Basic")
+    await call(client, "draft_commit", draft_id=draft_id(text))
+    basic, cloze = sorted(anki.notes)
+    same = {"note_id": basic, "fields": {"Back": BASIC["fields"]["Back"]}}
+    text = await call(client, "update_notes", updates=[same])
+    assert f"Already had this content, left as they are: [{basic}]" in text and "Batch id" not in text
+
+    shorter = {"note_id": cloze, "fields": {"Text": "Sie ist {{c1::reflexiv}}"}}
+    text = await call(client, "update_notes", updates=[same, shorter])
+    assert "Updated 1 note" in text and f"{cloze}: c2" in text and "Empty Cards" in text
+
+    # "ä" as "a" and two dots: Anki stores it as one character, and that still counts as saved
+    text = await call(client, "update_notes", updates=[{"note_id": basic, "fields": {"Back": "Ja\u0308\nnein"}}])
+    assert "Updated 1 note" in text and "Not updated" not in text
+    assert anki.notes[basic]["fields"]["Back"]["value"] == "J\u00e4<br>nein"
+
+
+async def test_what_anki_did_not_save_is_reported_and_undo_can_be_repeated(client: Client, anki: FakeAnki) -> None:
+    await add(client, "Frage eins", "Frage zwei")
+    first, second = sorted(anki.notes)
+    anki.open_in_editor = {second}
+    updates = [{"note_id": nid, "fields": {"Back": "neu"}} for nid in (first, second)]
+    text = await call(client, "update_notes", updates=updates)
+    assert "Updated 1 note" in text and f"{second}: not saved" in text
+
+    anki.open_in_editor = {first}
+    undone = await call(client, "undo", batch_id=batch_id(text))
+    assert "restored 0 notes" in undone and f"call undo again for them:\n{first}: not saved" in undone
+    anki.open_in_editor = set()
+    assert "restored 1 note" in await call(client, "undo", batch_id=batch_id(text))
+    assert anki.notes[first]["fields"]["Back"]["value"] == "b"
+    assert "already undone" in await fails(client, "undo", batch_id=batch_id(text))
+
+
+async def test_undo_leaves_notes_edited_since_unless_forced(client: Client, anki: FakeAnki) -> None:
+    await add(client, "Frage")
+    [nid] = anki.notes
+    text = await call(client, "update_notes", updates=[{"note_id": nid, "fields": {"Back": "von Claude"}}])
+    anki.clock += 500
+    anki.updateNoteFields({"id": nid, "fields": {"Back": "vom Nutzer"}})
+    assert f"edited since: [{nid}]" in await call(client, "undo", batch_id=batch_id(text))
+    assert "force=true" in await fails(client, "undo", batch_id=batch_id(text))
+    assert anki.notes[nid]["fields"]["Back"]["value"] == "vom Nutzer"
+    assert "restored 1 note" in await call(client, "undo", batch_id=batch_id(text), force=True)
+    assert anki.notes[nid]["fields"]["Back"]["value"] == "b"
+
+
+@BOTH_PROTOCOLS
+async def test_changing_the_users_own_notes_asks_in_a_dialog(anki: FakeAnki, mode: str) -> None:
+    dialog = Dialog(("decline", False), ("accept", False))
+    async with Client(mcp, elicitation_callback=dialog, mode=mode) as client:
+        nid = anki.add_user_note("Meine <b>Frage</b>", "alt")
+        update = [{"note_id": nid, "fields": {"Back": "neu"}}]
+        assert "did not confirm" in await fails(client, "update_notes", updates=update, force=True)
+        assert anki.notes[nid]["fields"]["Back"]["value"] == "alt"
+        await call(client, "update_notes", updates=update, force=True)
+    assert anki.notes[nid]["fields"]["Back"]["value"] == "neu" and not dialog.answers
+    assert dialog.messages[0].startswith("Change 1 note you wrote yourself?") and "- Meine Frage" in dialog.messages[0]
+
+
+async def test_a_damaged_journal_line_does_not_take_undo_away(client: Client, anki: FakeAnki, tmp_path: Path) -> None:
+    await add(client, "Frage")
+    [nid] = anki.notes
+    text = await call(client, "update_notes", updates=[{"note_id": nid, "fields": {"Back": "neu"}}])
+    journal = tmp_path / ".anki-mcp" / "journal.jsonl"
+    journal.write_text(journal.read_text() + '{"batch_id": "cut off by a crash\n[1, 2]\n\n')
+    await call(client, "update_notes", updates=[{"note_id": nid, "fields": {"Front": "Andere Frage"}}])
+    assert "restored 1 note" in await call(client, "undo", batch_id=batch_id(text))
+    assert anki.notes[nid]["fields"]["Back"]["value"] == "b"
+
+
+async def test_notes_are_tagged_moved_and_suspended_and_undo_takes_it_back(client: Client, anki: FakeAnki) -> None:
+    await add(client, "eins", "zwei", tags=["kap1"])
+    first, second = sorted(anki.notes)
+    anki.notes[second]["tags"].append("Klausur")
+    text = await call(
+        client,
+        "organize_notes",
+        note_ids=[first, second],
+        add_tags=["klausur wichtig"],
+        remove_tags=["kap1"],
+        deck="math::Klausur",
+        suspend=True,
+    )
+    assert "moved 2 cards to Math::Klausur (a new deck)" in text and "added klausur wichtig (2 notes)" in text
+    assert "took off kap1 (2 notes)" in text and "suspended 2 cards" in text
+    assert all(anki.notes[nid]["deck"] == "Math::Klausur" and anki.notes[nid]["suspended"] for nid in (first, second))
+    assert [tag for tag in anki.notes[first]["tags"] if not tag.startswith("mcp::")] == ["klausur", "wichtig"]
+    assert "nothing changed" in await call(client, "organize_notes", note_ids=[first], add_tags=["wichtig"])
+
+    anki.changeDeck([second], "Default")  # the user moved it on
+    await call(client, "undo", batch_id=batch_id(text))
+    assert anki.notes[first]["deck"] == "Math::Analysis" and anki.notes[second]["deck"] == "Default"
+    assert not anki.notes[first]["suspended"]
+    assert [tag for tag in anki.notes[first]["tags"] if not tag.startswith("mcp::")] == ["kap1"]
+    assert [tag for tag in anki.notes[second]["tags"] if not tag.startswith("mcp::")] == ["Klausur", "kap1"]
+
+    mine = anki.add_user_note("mine", "b")
+    assert "Written by the user" in await fails(client, "organize_notes", note_ids=[mine], suspend=True)
+    assert "suspended 1 card" in await call(client, "organize_notes", note_ids=[mine], suspend=True, force=True)
+    assert "They stay as they are" in await fails(
+        client, "organize_notes", note_ids=[first], remove_tags=["mcp::created"]
+    )
+
+
+async def test_formula_css_comes_off_even_if_the_styling_changed_since(client: Client, anki: FakeAnki) -> None:
+    text = await call(client, "math_css", note_types=["Basic"])
+    anki.css["Basic"] = ".card { font-size: 24px; }\n" + anki.css["Basic"].split("\n", 1)[1] + "\n.own { color: red; }"
+    assert "removed the formula CSS from Basic" in await call(client, "undo", batch_id=batch_id(text))
+    assert "mjx-container" not in anki.css["Basic"]
+    assert ".card { font-size: 24px; }" in anki.css["Basic"] and ".own { color: red; }" in anki.css["Basic"]
+
+
+# --- more about card numbers ---------------------------------------------------------
+
+
+async def test_overview_shows_which_decks_are_numbered(client: Client, anki: FakeAnki) -> None:
+    anki.add_user_note("mine", "b")
+    await call(client, "number_cards", deck="Math")
+    assert "Math: 1 cards, 0 due, 1 new, card numbers up to #1" in await call(client, "overview")
+
+
+async def test_a_deck_whose_numbers_came_off_is_not_offered_them_again(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    assert "'Default' has no card numbers" in await add(client, "eins", deck="Default")
+    assert "are off" in await call(client, "number_cards", deck="Default", remove=True)
+    assert "card numbers" not in await add(client, "zwei", deck="Default")
+    assert "are on" in await call(client, "number_cards", deck="Default")
+    assert number_of(anki, newest(anki)) == 2
+
+
+async def test_text_typed_into_the_number_is_moved_out_of_it(client: Client, anki: FakeAnki) -> None:
+    # Typing at the end of the field in Anki's editor lands inside the number's <div>.
+    nid = anki.add_user_note("top", "b")
+    await call(client, "number_cards", deck="Math")
+    typed = numbering.marker(1).replace("#1</div>", "#1 und mehr</div>")
+    anki.notes[nid]["fields"]["Front"]["value"] = "top" + typed
+    assert "[Basic] #1 Front: top und mehr |" in await call(client, "search_notes", query="deck:Math")
+    assert "numbered 1 note," in await call(client, "number_cards", deck="Math")
+    assert front(anki, nid) == "top und mehr" + numbering.marker(1)
+
+
+# --- statistics ----------------------------------------------------------------------
+
+
+def test_one_wrong_answer_weighs_less_than_many() -> None:
+    once = CardStats(1, 1, 0, lapses=0, reviews=1, again=1, median_seconds=None, difficulty=None)
+    often = CardStats(2, 2, 0, lapses=4, reviews=12, again=5, median_seconds=None, difficulty=0.8)
+    assert score(once) < 0.2
+    assert score(often) > 0.4
+
+
+async def test_weak_notes_show_number_deck_and_only_red_flags(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    await add(client, "Schwer")
+    nid = newest(anki)
+    anki.weak_cards = [nid]
+    now = anki.clock * 1000
+    anki.reviews[str(nid)] = [{"id": now - 1000 * i, "type": 1, "ease": 1, "time": 9000, "factor": 0} for i in range(4)]
+    anki.cards[nid] = {"flags": 3, "lapses": 4}  # green: the user's own marker, not "this card is wrong"
+    text = await call(client, "stats", scope="deck:Math", days=365)
+    assert f"1. note {nid} #1 · Math::Analysis · score" in text and "Front: Schwer |" in text
+    assert "FLAGGED" not in text and "kartennr" not in text
+    anki.cards[nid]["flags"] = 1
+    assert "FLAGGED" in await call(client, "stats", scope="deck:Math", days=365)

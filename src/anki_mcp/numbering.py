@@ -7,9 +7,7 @@ a deleted note does not come back.
 """
 
 import asyncio
-import fcntl
 import json
-import os
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -17,10 +15,16 @@ from pathlib import Path
 from typing import Any
 
 from anki_mcp.anki import AnkiClient, NoteType, deck_query
+from anki_mcp.files import locked, write_atomic
 from anki_mcp.text import strip_html
 
 CLASS = "kartennr"
-_MARKER = re.compile(rf'<div\b[^>]*\bclass="{CLASS}"[^>]*>\s*#(\d+)\s*</div>', re.IGNORECASE)
+# Typing after the number in Anki's editor puts the text into the div, and the editor may wrap the number in
+# tags or add a <br>. Group 2 is what follows the number inside the div.
+_MARKER = re.compile(
+    rf"""<div\b[^>]*\bclass=["']{CLASS}["'][^>]*>(?:\s|<[^>]+>)*#(\d+)(.*?)</div>""", re.IGNORECASE | re.DOTALL
+)
+OFF = -1  # stored for a series whose numbers the user took off: off, and no hints to switch it on
 
 
 class Counters:
@@ -30,30 +34,38 @@ class Counters:
         self._path = path
         self._lock = asyncio.Lock()
 
-    def all(self) -> dict[str, int]:
+    def _read(self) -> dict[str, int]:
         return json.loads(self._path.read_text(encoding="utf-8")) if self._path.exists() else {}
 
+    def all(self) -> dict[str, int]:
+        """The numbered series."""
+        return {deck_id: highest for deck_id, highest in self._read().items() if highest >= 0}
+
     def get(self, deck_id: int) -> int | None:
+        """The highest number of a numbered series, None for any other deck."""
         return self.all().get(str(deck_id))
 
+    def state(self, deck_id: int) -> int | None:
+        """What is stored for the deck, to put it back with set(): the highest number, OFF or None."""
+        return self._read().get(str(deck_id))
+
+    def declined(self, deck_id: int) -> bool:
+        return self.state(deck_id) == OFF
+
     def set(self, deck_id: int, highest: int | None) -> None:
-        """None switches the series off."""
-        counters = self.all()
+        """None forgets the deck, OFF remembers that the user wants no numbers there."""
+        counters = self._read()
         if highest is None:
             counters.pop(str(deck_id), None)
         else:
             counters[str(deck_id)] = highest
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(counters), encoding="utf-8")
-        os.replace(tmp, self._path)
+        write_atomic(self._path, json.dumps(counters))
 
     @asynccontextmanager
     async def lock(self) -> AsyncGenerator[None, None]:
         """Held while numbers are handed out. Every Claude session runs its own server, hence the file lock."""
-        async with self._lock:
-            with self._path.with_suffix(".lock").open("w") as file:
-                await asyncio.to_thread(fcntl.flock, file, fcntl.LOCK_EX)
-                yield
+        async with self._lock, locked(self._path.with_suffix(".lock")):
+            yield
 
 
 def series_of(deck: str) -> str:
@@ -64,9 +76,19 @@ def marker(number: int) -> str:
     return f'<div class="{CLASS}" style="text-align:right;font-size:11px;opacity:.4">#{number}</div>'
 
 
+def _typed_after(m: re.Match[str]) -> str:
+    """Text the user typed into the number's div, with its markup. Empty for an untouched number."""
+    return m[2] if strip_html(m[2]) else ""
+
+
 def strip(value: str) -> str:
-    """A field without its number."""
-    return _MARKER.sub("", value)
+    """A field without its number. Text typed into the number's div stays."""
+    return _MARKER.sub(_typed_after, value)
+
+
+def intact(value: str) -> bool:
+    """Whether every number in the field is still a div of its own."""
+    return not any(_typed_after(m) for m in _MARKER.finditer(value))
 
 
 def find(info: dict[str, Any]) -> tuple[str, int] | None:
@@ -78,13 +100,17 @@ def find(info: dict[str, Any]) -> tuple[str, int] | None:
 
 
 def _field_for(nt: NoteType, values: dict[str, str]) -> str | None:
-    """The field a new number goes into: one the front of the card shows."""
+    """The field a new number goes into: one the front of the card shows.
+
+    Never a field with "hidden" in its name: add-ons like Image Occlusion Enhanced keep ids there ("ID (hidden)").
+    """
     if nt.kind == "io":
         name = (nt.io_fields or {}).get("header")
     elif nt.kind == "cloze":
         name = next((f for f in nt.fields if "{{c" in values.get(f, "")), None)
     else:
-        name = nt.fields[0]
+        # The first field the front template shows; the first field if the templates are unknown.
+        name = next((f for f in nt.front if "hidden" not in f.lower()), nt.fields[0])
     return None if name is None or "hidden" in name.lower() else name
 
 
@@ -110,11 +136,12 @@ async def allocate(
     counters.set() what was really added.
     """
     ids: dict[str, int] = await anki.invoke("deckNamesAndIds")
+    numbered = counters.all()
     highest: dict[str, int] = {}
     given: list[tuple[int, int] | None] = []
     for deck, nt, fields in new:
         series = series_of(deck)
-        stored = counters.get(ids[series]) if series in ids else None
+        stored = numbered.get(str(ids[series])) if series in ids else None
         name = _field_for(nt, fields)
         if stored is None or name is None:
             given.append(None)
@@ -140,7 +167,7 @@ async def hints(anki: AnkiClient, counters: Counters, decks: list[str]) -> list[
                 lines.append(f"{missing} notes in '{series}' have no card number; number_cards adds them.")
         elif numbered:
             lines.append(f"'{series}' has card numbers, but numbering is off here; number_cards switches it on.")
-        elif counters.all():
+        elif counters.all() and not counters.declined(ids[series]):
             lines.append(f"'{series}' has no card numbers, other decks do. number_cards switches them on: ask first.")
     return lines
 
@@ -160,7 +187,8 @@ def plan(
     ordered: list[dict[str, Any]], note_types: dict[str, NoteType], highest: int
 ) -> tuple[dict[int, dict[str, str]], int, list[int]]:
     """What numbers a series needs: notes without one get the next, in the given order. Of notes sharing a number
-    the oldest keeps it. Existing numbers never move.
+    the oldest keeps it. Existing numbers never move; one with text typed into its div is written anew after
+    that text.
 
     Returns the changed fields per note id, the highest number and the notes no field of which can hold one.
     """
@@ -174,9 +202,11 @@ def plan(
     skipped: list[int] = []
     for info in ordered:
         nid, current = info["noteId"], found[info["noteId"]]
-        if current and keeper[current[1]] == nid:
-            continue
         values = {name: field["value"] for name, field in info["fields"].items()}
+        if current and keeper[current[1]] == nid:
+            if not intact(values[current[0]]):
+                changes[nid] = {current[0]: strip(values[current[0]]) + marker(current[1])}
+            continue
         name = current[0] if current else _field_for(note_types[info["modelName"]], values)
         if name is None:
             skipped.append(nid)

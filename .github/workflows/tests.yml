@@ -14,15 +14,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.13"]  # the oldest the server supports, and the one Anki brings along
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
       - name: Install Graphviz
         run: ${{ runner.os == 'macOS' && 'brew install graphviz' || 'sudo apt-get update && sudo apt-get install -y graphviz' }}
       - name: Lint
         run: |
-          uvx ruff check src tests server.py
-          uvx ruff format --check src tests server.py
+          uv run --frozen ruff check src tests server.py
+          uv run --frozen ruff format --check src tests server.py
+      - name: Types
+        run: uv run --frozen pyright src server.py
       - name: Test
         run: uv run --frozen pytest

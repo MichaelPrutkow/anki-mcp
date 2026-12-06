@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Anki MCP, last updated 3 December 2026*
+*Anki MCP, last updated 6 December 2026*
 
 Anki MCP is a Claude plugin and MCP server that runs on your own computer. It has no account, no
 analytics and no telemetry. It sends nothing to me or to anyone else for tracking.
@@ -21,8 +21,14 @@ deletes notes it created itself.
 - **Card number counters**, only if you use card numbers: `~/.anki-mcp/numbering.json`, deck ids and
   the highest number of each.
 - **Pictures** for cards: `~/Pictures/Anki MCP`. Anki gets a copy when a card that uses one is added.
+  Pictures that show where the masks of an image occlusion card sit are in its `previews` subfolder and
+  are deleted after 14 days.
 - **Exports**: a Markdown file, only when you ask for one and only at the path you name.
-- **Dependencies**: if uv is not installed, a Python environment in the plugin's data folder.
+- **Dependencies**: a Python environment in the plugin's data folder, made by uv or, if uv is not
+  installed, with the Python that comes with Anki.
+
+Next to drafts and counters there are empty `.lock` files. They keep two Claude sessions from writing
+the same file at once.
 
 To remove everything, uninstall the plugin and delete `~/.anki-mcp` and `~/Pictures/Anki MCP`. The
 cards it added carry the tag `mcp::created` in Anki.

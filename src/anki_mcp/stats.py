@@ -6,17 +6,20 @@ from typing import Annotated, Any
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from anki_mcp import numbering
 from anki_mcp.anki import AnkiError
 from anki_mcp.numbering import strip
-from anki_mcp.server import READ_ONLY, App, Ctx, app, tool
+from anki_mcp.server import CREATED_TAG, READ_ONLY, App, Ctx, app, tool
 from anki_mcp.text import cloze_ords, prose, strip_html, truncate
 
-WEAK = "-is:new -is:suspended (tag:leech OR prop:lapses>=3 OR rated:{days}:1 OR prop:d>0.7 OR prop:r<0.75 OR flag:1)"
-WEAK_WITHOUT_FSRS = "-is:new -is:suspended (tag:leech OR prop:lapses>=3 OR rated:{days}:1 OR flag:1)"
+# prop:d is FSRS difficulty; without FSRS it matches nothing. Retrievability (prop:r) is left out on purpose:
+# it is low for every card that is overdue, however well the user knows it.
+WEAK = "-is:new -is:suspended (tag:leech OR prop:lapses>=3 OR rated:{days}:1 OR prop:d>0.7 OR flag:1)"
 CLEAREST = "-is:new -is:suspended (rated:{days}:1 OR tag:leech OR flag:1)"
 MAX_CANDIDATES = 300
 MAX_REVIEWED = 5000
 REVIEW = 1  # revlog type: 0 learn, 1 review, 2 relearn, 3 filtered
+RED = 1  # the flag users set on a card that is wrong or unclear
 
 
 @dataclass
@@ -56,7 +59,10 @@ def card_stats(info: dict[str, Any], log: list[dict[str, Any]], since_ms: int) -
 
 
 def score(s: CardStats) -> float:
-    return round(0.5 * s.again_rate + 0.3 * min(s.lapses / 8, 1) + 0.2 * (s.difficulty or 0), 3)
+    """0 to 1. The again rate is pulled towards 10% while a card has few answers: one wrong answer out of one
+    says less than five out of twelve."""
+    again_rate = (s.again + 0.5) / (s.reviews + 5)
+    return round(0.5 * again_rate + 0.3 * min(s.lapses / 8, 1) + 0.2 * (s.difficulty or 0), 3)
 
 
 def content_flags(fields: dict[str, str], is_cloze: bool) -> list[str]:
@@ -79,10 +85,7 @@ def _query(scope: str, rest: str) -> str:
 
 async def _weak_cards(a: App, scope: str, window_days: int, limit: int) -> str:
     """Rank the notes the user struggles with most."""
-    try:
-        ids = await a.anki.invoke("findCards", query=_query(scope, WEAK.format(days=window_days)))
-    except AnkiError:  # collections without FSRS reject prop:d / prop:r
-        ids = await a.anki.invoke("findCards", query=_query(scope, WEAK_WITHOUT_FSRS.format(days=window_days)))
+    ids = await a.anki.invoke("findCards", query=_query(scope, WEAK.format(days=window_days)))
     if not ids:
         return "No weak cards: nothing was answered wrong, lapsed often, flagged red or marked as a leech."
     candidates = len(ids)
@@ -116,7 +119,7 @@ async def _weak_cards(a: App, scope: str, window_days: int, limit: int) -> str:
             s.flags.append("SLOW")
         if s.card_id in leech_ids:
             s.flags.append("LEECH")
-        if info.get("flags"):
+        if info.get("flags") == RED:
             s.flags.append("FLAGGED")
         s.score = score(s)
         if s.note_id not in worst or s.score > worst[s.note_id][0].score:
@@ -126,11 +129,14 @@ async def _weak_cards(a: App, scope: str, window_days: int, limit: int) -> str:
     looked_at = f", ranked the {len(ids)} with the clearest signal" if candidates > len(ids) else ""
     lines = [
         f"The {len(ranked)} weakest notes, worst first ({candidates} candidates{looked_at}, last {window_days} days).",
-        "Per note: score (0-1), share of 'again' answers, lapses, FSRS difficulty D (0-1), median answer time, flags.",
+        "Per note: its card number if it has one, deck, score (0-1), share of 'again' answers, lapses,",
+        "FSRS difficulty D (0-1), median answer time, flags.",
     ]
     for i, (s, info, is_cloze) in enumerate(ranked, start=1):
+        number = f" #{found[1]}" if (found := numbering.find(info)) else ""
         parts = [
-            f"{i}. note {s.note_id}" + (f" (c{s.ord + 1})" if is_cloze else ""),
+            f"{i}. note {s.note_id}{number}" + (f" (c{s.ord + 1})" if is_cloze else ""),
+            info["deckName"],
             f"score {s.score:.2f}",
             f"again {s.again_rate:.0%} of {s.reviews}",
             f"lapses {s.lapses}",
@@ -154,7 +160,7 @@ async def _health(a: App, scope: str, days: int) -> str:
         "new": f"{base} is:new",
         "suspended": f"{base} is:suspended",
         "leeches": f"{base} tag:leech",
-        "unstudied": f"{base} tag:mcp::created is:new",
+        "unstudied": f"{base} tag:{CREATED_TAG} is:new",
         "reviewed": f"{base} rated:{days}",
     }
     results = await a.anki.multi([("findCards", {"query": q}) for q in queries.values()])
@@ -168,7 +174,7 @@ async def _health(a: App, scope: str, days: int) -> str:
     logs = await a.anki.invoke("getReviewsOfCards", cards=reviewed) if reviewed else {}
     since = int((time.time() - days * 86400) * 1000)
     entries = [r for log in logs.values() for r in log if r["id"] >= since]
-    answers = [r for r in entries if r["type"] == 1]
+    answers = [r for r in entries if r["type"] == REVIEW]
     again = sum(1 for r in answers if r["ease"] == 1)
     minutes = sum(r["time"] for r in entries) / 60000
 
@@ -181,6 +187,11 @@ async def _health(a: App, scope: str, days: int) -> str:
     ]
     if answers:
         lines.append(f"True retention: {1 - again / len(answers):.0%} on {len(answers)} review answers")
+    if len(found["reviewed"]) > len(reviewed):
+        lines.append(
+            f"The last two lines count {len(reviewed)} of the {len(found['reviewed'])} cards reviewed: narrow the "
+            "scope or the days for exact numbers."
+        )
     return "\n".join(lines)
 
 

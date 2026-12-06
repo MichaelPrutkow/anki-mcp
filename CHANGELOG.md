@@ -2,6 +2,86 @@
 
 ## Unreleased
 
+Safety
+
+- `undo` only takes a real batch id. The id goes into an Anki search, and a made-up one like
+  `x OR deck:*` matched every note of the collection, which `undo` would then have deleted.
+- Tools say honestly what they change. `draft_add`, `draft_edit`, `draft_add_occlusion`, `stage_image`
+  and `render_graph` were marked read-only although they write drafts and pictures to disk. They no
+  longer are, so your client may ask before it runs them, and it no longer runs two of them at once.
+- `update_notes` with `force=true` on notes you wrote yourself asks you in a dialog, like deleting does.
+- Graphviz sources can no longer read files through `<IMG>` in a label.
+- A proxy set in your environment no longer gets the requests to Anki on your own computer.
+
+New
+
+- `organize_notes`: add and remove tags, move notes to another deck, suspend cards and bring them back.
+  `undo` reverts it.
+- `export_notes` writes notes to a Markdown file. It replaces `save_to` of `search_notes`, which now
+  only reads.
+- `search_notes` names the deck of every note and reads on with `offset`.
+- `overview` shows which decks have card numbers, `stats` shows the number and the deck of a weak note.
+- `draft_edit` can change a card's note type and allow a duplicate. `draft_add_occlusion` takes a
+  `note_type` if you have several Image Occlusion note types.
+- A card can use a picture that is already in Anki's media folder.
+- `number_cards` with `remove` also ends the reminders for that deck.
+- `undo` with `force=true` also restores notes edited since an update, and `undo` can be called again
+  for notes Anki did not save the first time.
+- Photos stay JPEG instead of becoming PNGs several times their size.
+
+Fixed
+
+- Pictures with a transparent background came out black. They get a white background now, and phone
+  photos keep their rotation.
+- Deck names are spelled as Anki spells them. `math` no longer looked like a new deck next to `Math`
+  while Anki put the cards into `Math` all the same.
+- Line breaks in a field sent as JSON become `<br>` instead of vanishing on the card.
+- In cards sent as plain text, a line of a formula that starts with `sim`, `prec`, `leq`, `mid` and the
+  like is no longer turned into `\nsim`, `\nprec` and so on.
+- `\\[4pt]` and `\ ` in a formula no longer raise formatting warnings.
+- `<img src='x.png'>` and `<img src=x.png>` count as pictures, not only double quotes.
+- If Anki stops answering while cards are being added, the ones that made it are found again: they get
+  their batch id and leave the draft instead of being added twice on the next try.
+- A deck is no longer created for a card that then fails. A picture deleted before the commit holds back
+  only its own card, and so does a note type that was renamed in Anki.
+- A draft that starts with an image occlusion card takes other cards afterwards.
+- Each image occlusion card has its own picture of its masks, in the `previews` subfolder. Before, the
+  second card on an image overwrote the first one's, and a picture named `x-masks` could be overwritten.
+- `update_notes` leaves notes that already have the content alone instead of recording an empty change,
+  warns when a cloze number disappears (its card stays behind empty), and no longer reports "not saved"
+  for text with decomposed umlauts.
+- `undo` of an update checks that Anki saved every note.
+- `undo` of `math_css` removes the block even if you changed the styling since.
+- A damaged line in the undo journal no longer blocks every undo.
+- Text typed after a card number in Anki's editor lands inside the number's markup. The number is still
+  recognized, and `number_cards` moves the text back out.
+- A new number never goes into a field the front of the card does not show, such as the id field of
+  Image Occlusion Enhanced.
+- PDF pages whose corner is not at (0, 0) no longer fail. `pdf_figures` says when it searched only the
+  first 20 of the pages asked for, and a damaged or locked PDF gets a clear message.
+- YouTube links of every kind are read (`youtu.be`, shorts, live, embed, a bare id); a blocked or
+  removed video gets a clear message.
+- `stats`: one wrong answer on a new card no longer outranks a card that keeps failing, only a red
+  flag counts as flagged, and cards that are merely overdue are no longer listed as weak.
+- A dropped connection to Anki is reported as such instead of as an internal error.
+- On Python older than 3.13, which includes the one inside Anki, Claude got every tool description with
+  the indentation of the source code in it.
+- Image downloads stop at 10 MB while loading, not after.
+
+Under the hood
+
+- With uv, the Python environment lives in the plugin's data folder and is no longer rebuilt after every
+  plugin update. If uv cannot set it up, the server starts on Anki's Python instead of not at all.
+- Drafts and counters are locked across Claude sessions, and files are replaced in one step.
+- Leftovers are cleaned up at start: mask pictures older than 14 days, text positions of deleted
+  pictures, lock and temporary files of drafts that are gone.
+- Type checks with pyright, lint with a pinned ruff, tests on Python 3.11 and 3.13, and a test that keeps
+  the tool list of the evals in step with the server. The evals now mock the tools their graders are
+  about (`delete_notes`, `math_css` and others did not exist for Claude there).
+- A test for the writing tools against a real Anki (`ANKI_LIVE=write`): it works in a deck of its own,
+  deletes it again and checks that the rest of the collection is as it was.
+- Removed what earlier versions left behind: the upgrade of drafts from early versions, `py.typed`, the
+  ignore rules for MCPB bundles.
 - Anki 26.05 and newer works without uv again: the server uses the Python inside `Anki.app` (macOS) or
   the Linux install. It only knew the venv of the old 25.07 launcher, which a fresh install no longer has.
 - The server no longer gets your whole environment, only what it needs (PATH, HOME, locale, proxy and

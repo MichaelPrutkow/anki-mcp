@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,13 +15,15 @@ def launcher(tmp_path, monkeypatch):
     spec.loader.exec_module(module)
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
     module.commands = []
+    module.uv_works = True
 
     def run(command, env, **kwargs):
-        module.commands.append((command, env))
+        module.commands.append((command, dict(env)))
         if "venv" in command:
             python = Path(command[-1]) / "bin/python"
             python.parent.mkdir(parents=True)
             python.touch()
+        return SimpleNamespace(returncode=0 if module.uv_works or "sync" not in command else 2)
 
     monkeypatch.setattr(module.subprocess, "run", run)
     return module
@@ -86,6 +89,40 @@ def test_the_server_gets_what_it_needs_from_the_environment_and_no_keys(launcher
     assert env["PATH"] == launcher.os.environ["PATH"]
     assert env["CLAUDE_PLUGIN_DATA"] == launcher.os.environ["CLAUDE_PLUGIN_DATA"]
     assert env[launcher.STARTED] == "1"
+
+
+def started_with(launcher, monkeypatch) -> list:
+    """What start_again() starts in place of this process: (program, arguments, environment)."""
+    started = []
+
+    def execve(path, args, env):
+        started.append((path, args, env))
+        raise SystemExit(0)  # the real one never returns
+
+    monkeypatch.setattr(launcher.os, "execve", execve)
+    with pytest.raises(SystemExit):
+        launcher.start_again()
+    return started
+
+
+def test_uv_builds_its_environment_once_in_the_data_folder(launcher, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(launcher, "find_uv", lambda: Path("/somewhere/uv"))
+    [(program, args, env)] = started_with(launcher, monkeypatch)
+    [(sync, _)] = launcher.commands
+    assert sync[:2] == ["/somewhere/uv", "sync"] and "--frozen" in sync and "--no-dev" in sync
+    assert program == "/somewhere/uv" and args[1] == "run" and "--no-sync" in args
+    # not in the plugin's folder, which is a new one with every version of the plugin
+    assert env["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / "data/uv-venv")
+
+
+def test_when_uv_cannot_install_ankis_python_takes_over(launcher, tmp_path, monkeypatch) -> None:
+    anki = python_at(tmp_path / "anki/python3")
+    monkeypatch.setattr(launcher, "find_uv", lambda: Path("/somewhere/uv"))
+    monkeypatch.setattr(launcher, "ANKI_PYTHONS", [anki])
+    launcher.uv_works = False
+    [(program, _, env)] = started_with(launcher, monkeypatch)
+    assert program == str(tmp_path / "data/venv/bin/python")
+    assert "UV_PROJECT_ENVIRONMENT" not in env and env["PYTHONPATH"].endswith("src")
 
 
 def test_the_venv_is_kept_until_ankis_python_changes(launcher, tmp_path) -> None:

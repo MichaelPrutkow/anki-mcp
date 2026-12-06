@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import tomllib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
@@ -38,10 +39,10 @@ INSTRUCTIONS = """\
 Tools for the user's own Anki collection. They run on the user's computer and can only open files there.
 New cards (follow the 'create-cards' skill): overview -> draft_add -> show the returned cards to the user ->
 draft_edit until they approve -> draft_commit. Nothing reaches Anki before draft_commit.
-Existing cards: search_notes, update_notes (keeps the review history), stats for the cards the user struggles with.
-Every change to the collection returns a batch id that undo reverts.
-Card numbers: if the user says "GBS 37", search_notes '"deck:GBS" ">#37<"'. The server adds and keeps these
-numbers itself, never write them into a field. number_cards switches them on, only when the user asks.
+Existing cards: search_notes, update_notes (keeps the review history), organize_notes (tags, decks, suspending),
+stats for the cards the user struggles with. Every change to the collection returns a batch id that undo reverts.
+Card numbers: if the user says "Biology 37", search_notes '"deck:Biology" ">#37<"'. The server adds and keeps
+these numbers itself, never write them into a field. number_cards switches them on, only when the user asks.
 """
 
 CREATED_TAG = "mcp::created"
@@ -60,7 +61,11 @@ def _annotations(read_only: bool, destructive: bool, idempotent: bool, web: bool
 
 
 READ_ONLY = _annotations(True, False, True)
-DRAFT = _annotations(True, False, False)  # changes drafts and images, never the collection
+# Drafts and images are files on the user's computer, so these tools are not read-only. The collection stays as it is.
+DRAFT = _annotations(False, False, False)
+DRAFT_WEB = _annotations(False, False, False, web=True)  # can also download an image
+EXPORTS = _annotations(False, False, True)  # writes a file where the user says
+ORGANIZES = _annotations(False, False, True)  # tags, decks and suspension: nothing is lost, undo reverts it
 ADDS = _annotations(False, False, False)
 OVERWRITES = _annotations(False, True, True)
 STYLES = _annotations(False, False, True)  # adds CSS to note types, undo removes it
@@ -69,6 +74,7 @@ SYNC = _annotations(False, False, True, web=True)
 
 
 DEFAULT_ANKI_CONNECT_URL = "http://127.0.0.1:8765"
+AnyFunction = Callable[..., Any]
 
 
 @dataclass
@@ -130,11 +136,8 @@ async def confirm(ctx: Ctx, kind: str, message: str) -> None:
         if response is None:
             params = ElicitRequestFormParams(message=message, requested_schema=render_elicitation_schema(Confirmation))
             raise _AskFirst(InputRequiredResult(input_requests={kind: ElicitRequest(params=params)}))
-        accepted = (
-            Confirmation.model_validate(response.content or {})
-            if getattr(response, "action", None) == "accept"
-            else None
-        )
+        answered = getattr(response, "action", None) == "accept"
+        accepted = Confirmation.model_validate(getattr(response, "content", None) or {}) if answered else None
     if accepted is None:
         raise ToolError(
             "The user did not confirm in the dialog, so nothing was changed. Do not call this again unless the "
@@ -146,26 +149,26 @@ async def confirm(ctx: Ctx, kind: str, message: str) -> None:
 
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
-    from anki_mcp.anki import AnkiClient, NoteTypes
+    from anki_mcp.anki import AnkiClient, NoteTypes, is_local
     from anki_mcp.collection import Journal
     from anki_mcp.drafts import DraftStore
-    from anki_mcp.images import ImageStore
+    from anki_mcp.images import ImageStore, pictures_folder
     from anki_mcp.numbering import Counters
 
     data_dir = Path.home() / ".anki-mcp"
     data_dir.mkdir(parents=True, exist_ok=True)
-    pictures = Path.home() / "Pictures" / "Anki MCP"
-    old_pictures = Path.home() / "Pictures" / "Anki for Claude"  # the folder's name before version 3
-    if old_pictures.is_dir() and not pictures.exists():
-        old_pictures.rename(pictures)
-    async with httpx.AsyncClient(timeout=30.0) as http:
-        anki = AnkiClient(http, os.environ.get("ANKI_CONNECT_URL") or DEFAULT_ANKI_CONNECT_URL)
+    images = ImageStore(pictures_folder())
+    images.tidy()
+    url = os.environ.get("ANKI_CONNECT_URL") or DEFAULT_ANKI_CONNECT_URL
+    # A proxy from the environment must not get the requests to Anki on this computer: it could not reach it.
+    async with httpx.AsyncClient(timeout=30.0, trust_env=not is_local(url)) as http:
+        anki = AnkiClient(http, url)
         yield App(
             anki=anki,
             note_types=NoteTypes(anki),
             drafts=DraftStore(data_dir / "drafts"),
             journal=Journal(data_dir / "journal.jsonl"),
-            images=ImageStore(pictures),
+            images=images,
             numbering=Counters(data_dir / "numbering.json"),
         )
 
@@ -214,6 +217,14 @@ def _version() -> str:
 mcp = AnkiServer("anki", version=_version(), instructions=INSTRUCTIONS, lifespan=lifespan)
 
 
-def tool(title: str, annotations: ToolAnnotations):
-    """Register a tool that returns plain text (or text and images)."""
-    return mcp.tool(title=title, annotations=annotations, structured_output=False)
+def tool(title: str, annotations: ToolAnnotations) -> Callable[[AnyFunction], AnyFunction]:
+    """Register a tool that returns plain text (or text and images). Its docstring is its description."""
+
+    def register(function: AnyFunction) -> AnyFunction:
+        # Python 3.13 takes the indentation out of docstrings, older ones leave it in: Claude gets the same either way.
+        description = inspect.cleandoc(function.__doc__ or "")
+        return mcp.tool(title=title, description=description, annotations=annotations, structured_output=False)(
+            function
+        )
+
+    return register

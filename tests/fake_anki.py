@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+import unicodedata
 from typing import Any
 
 import httpx
@@ -33,12 +34,21 @@ class FakeAnki:
         self.css = {m["name"]: ".card { font-size: 20px; }" for m in MODELS}
         self.weak_cards: list[int] = []  # what findCards returns for the weak-card search of stats
         self.clearest_cards: list[int] = []  # ... and for the search of cards failed lately, leeches and red flags
+        self.cards: dict[int, dict[str, Any]] = {}  # what cardsInfo says about a card, on top of its defaults
+        self.reviews: dict[str, list[dict[str, Any]]] = {}  # card id -> review log
+        self.open_in_editor: set[int] = set()  # notes whose fields Anki does not save: open in its editor
+        self.times_out_once: str | None = None  # this action is carried out, but its answer never arrives
         self.clock = 1_760_000_000  # seconds; note ids are the time a note was added, in milliseconds
         self._added = 0
 
     def transport(self) -> httpx.MockTransport:
         def handle(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json=self.call(json.loads(request.content)))
+            body = json.loads(request.content)
+            answer = self.call(body)
+            if body["action"] == self.times_out_once:
+                self.times_out_once = None
+                raise httpx.ReadTimeout("no answer in time", request=request)
+            return httpx.Response(200, json=answer)
 
         return httpx.MockTransport(handle)
 
@@ -70,8 +80,18 @@ class FakeAnki:
         return dict(self.decks)
 
     def createDeck(self, deck: str) -> int:
-        self.decks.setdefault(deck, len(self.decks) + 1)
+        deck = self._spelled(deck)
+        self.decks.setdefault(deck, max(self.decks.values()) + 1)
         return self.decks[deck]
+
+    def _spelled(self, deck: str) -> str:
+        """Anki ignores case in deck names: 'math::New' is 'Math::New' if 'Math' exists."""
+        by_lower = {name.lower(): name for name in self.decks}
+        parts = deck.split("::")
+        for end in range(len(parts), 0, -1):
+            if known := by_lower.get("::".join(parts[:end]).lower()):
+                return "::".join([known, *parts[end:]])
+        return deck
 
     def getDeckStats(self, decks: list[str]) -> dict[str, Any]:
         out = {}
@@ -103,18 +123,16 @@ class FakeAnki:
 
     def addNote(self, note: dict[str, Any]) -> int:
         self._validate(note)
-        if note["deckName"] not in self.decks:
-            raise ValueError("deck was not found")
         self._added += 1
         nid = self.clock * 1000 + self._added
         model = next(m for m in MODELS if m["name"] == note["modelName"])
         self.notes[nid] = {
             "noteId": nid,
             "modelName": note["modelName"],
-            "deck": note["deckName"],
+            "deck": self._spelled(note["deckName"]),
             "tags": list(note.get("tags", [])),
             "fields": {
-                f["name"]: {"value": note["fields"].get(f["name"], ""), "order": f["ord"]} for f in model["flds"]
+                f["name"]: {"value": _nfc(note["fields"].get(f["name"], "")), "order": f["ord"]} for f in model["flds"]
             },
             "mod": self.clock,
             "studied": False,  # not AnkiConnect's: whether a card of the note has left the new queue
@@ -127,8 +145,10 @@ class FakeAnki:
 
     def updateNoteFields(self, note: dict[str, Any]) -> None:
         stored = self.notes[note["id"]]
+        if note["id"] in self.open_in_editor:
+            return
         for name, value in note["fields"].items():
-            stored["fields"][name]["value"] = value
+            stored["fields"][name]["value"] = _nfc(value)
         stored["mod"] = self.clock
 
     def deleteNotes(self, notes: list[int]) -> None:
@@ -139,6 +159,34 @@ class FakeAnki:
         """Terms are ANDed: deck:, note:, tag:, nid:, -is:new, and anything else is text in a field."""
         terms = [quoted or bare for quoted, bare in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', query)]
         return [nid for nid, note in self.notes.items() if all(self._matches(nid, note, term) for term in terms)]
+
+    def addTags(self, notes: list[int], tags: str) -> None:
+        for nid in notes:
+            have = {tag.lower() for tag in self.notes[nid]["tags"]}
+            self.notes[nid]["tags"] += [tag for tag in tags.split() if tag.lower() not in have]
+
+    def removeTags(self, notes: list[int], tags: str) -> None:
+        gone = {tag.lower() for tag in tags.split()}
+        for nid in notes:
+            self.notes[nid]["tags"] = [tag for tag in self.notes[nid]["tags"] if tag.lower() not in gone]
+
+    def changeDeck(self, cards: list[int], deck: str) -> None:
+        self.createDeck(deck)
+        for card in cards:
+            self.notes[card]["deck"] = self._spelled(deck)
+
+    def areSuspended(self, cards: list[int]) -> list[bool | None]:
+        return [self.notes[card].get("suspended", False) if card in self.notes else None for card in cards]
+
+    def suspend(self, cards: list[int]) -> bool:
+        for card in cards:
+            self.notes[card]["suspended"] = True
+        return True
+
+    def unsuspend(self, cards: list[int]) -> bool:
+        for card in cards:
+            self.notes[card]["suspended"] = False
+        return True
 
     def getDecks(self, cards: list[int]) -> dict[str, list[int]]:
         out: dict[str, list[int]] = {}
@@ -169,9 +217,13 @@ class FakeAnki:
     def storeMediaFile(self, filename: str, data: str, deleteExisting: bool = True) -> str:
         content = base64.b64decode(data)
         if filename in self.media and self.media[filename] != content and not deleteExisting:
-            filename = filename.replace(".png", "-1.png")
+            stem, dot, suffix = filename.rpartition(".")
+            filename = f"{stem}-1{dot}{suffix}"
         self.media[filename] = content
         return filename
+
+    def getMediaFilesNames(self, pattern: str = "*") -> list[str]:
+        return list(self.media)
 
     def findCards(self, query: str) -> list[int]:
         if "prop:lapses>=3" in query:
@@ -189,14 +241,16 @@ class FakeAnki:
                 "deckName": self.notes[c]["deck"] if c in self.notes else "Default",
                 "ord": 0,
                 "lapses": 1,
-                "modelName": "Basic",
-                "fields": fields,
+                "flags": 0,
+                "modelName": self.notes[c]["modelName"] if c in self.notes else "Basic",
+                "fields": self.notes[c]["fields"] if c in self.notes else fields,
+                **self.cards.get(c, {}),
             }
             for c in cards
         ]
 
     def getReviewsOfCards(self, cards: list[int]) -> dict[str, list[dict[str, Any]]]:
-        return {}
+        return {str(c): self.reviews[str(c)] for c in cards if str(c) in self.reviews}
 
     def sync(self) -> None:
         return None
@@ -205,6 +259,8 @@ class FakeAnki:
         model = next((m for m in MODELS if m["name"] == note["modelName"]), None)
         if model is None:
             raise ValueError("model was not found")
+        if self._spelled(note["deckName"]) not in self.decks:
+            raise ValueError(f"deck was not found: {note['deckName']}")
         first = model["flds"][0]["name"]
         value = note["fields"].get(first, "")
         if not value.strip():
@@ -215,3 +271,8 @@ class FakeAnki:
             for other in self.notes.values():
                 if other["modelName"] == note["modelName"] and other["fields"][first]["value"] == value:
                     raise ValueError("cannot create note because it is a duplicate")
+
+
+def _nfc(value: str) -> str:
+    """Anki stores fields in this form of Unicode."""
+    return unicodedata.normalize("NFC", value)

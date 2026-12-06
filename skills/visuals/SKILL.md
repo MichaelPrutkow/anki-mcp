@@ -21,7 +21,7 @@ Check the source first: if the slides or exam already contain the diagram you ne
 
 ## How images work
 
-Each image tool saves a PNG under the name you give it into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
+Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
 
 Look at every thumbnail. Redo the image if something is cut off, too small to read on a phone, or gives the answer away.
 
@@ -55,7 +55,7 @@ The anki tools run on the user's computer and open files there by absolute path.
 - A mask is `{"label": "Mitralklappe"}` for text on a PDF figure or a graph node, or `{"region": [left, top, right, bottom]}` in fractions of the image for anything else.
 - Every mask becomes its own card. Masks with the same `group` are asked together on one card.
 - `hide_all=true` (the default) hides all masks and asks for one. Use `false` when the other labels are needed as hints.
-- Check the returned picture: every mask has to cover exactly its label. The user finds the same picture as `<name>-masks.png` in the images folder.
+- Check the returned picture: every mask has to cover exactly its label. The user finds the same picture in the `previews` subfolder of the images folder, under the name the result gives.
 - If there is no Image Occlusion note type, follow the `check-setup` skill.
 
 ## Style

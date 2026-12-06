@@ -62,7 +62,7 @@ def test_markdown_uses_dollar_math_and_shows_cloze_answers() -> None:
     assert to_markdown(field) == (
         "Was ist $a < b$?  \n**Antwort** und **fett**\n\n$$\n\\frac{1}{2}\n$$\n\n- x\n\n```\na < b\n```"
     )
-    assert to_markdown("\\({{c1::x}} = 1\\) <img src='a.png'>") == "$x = 1$"
+    assert to_markdown("\\({{c1::x}} = 1\\) <img src='a.png'> <img src=b.png>") == "$x = 1$ ![](a.png) ![](b.png)"
 
 
 class Transcript:
@@ -90,3 +90,24 @@ def test_picture_hints_skip_words_that_only_look_like_drawings() -> None:
     texts += ["Zeichne den B-Baum nach Einfügen von 7", "Welche Kanten hat der Graph?", "Was akzeptiert der Automat?"]
     cards = [DraftCard(n=i, deck="d", note_type="Basic", fields={"Front": t}) for i, t in enumerate(texts, 1)]
     assert _picture_hints(cards) == ["#4 (baum)", "#5 (graph)", "#6 (automat)"]
+
+
+def test_picture_hints_skip_compounds_that_are_not_drawn() -> None:
+    def hinted(text: str) -> bool:
+        return bool(_picture_hints([DraftCard(deck="d", note_type="Basic", fields={"Front": text})]))
+
+    assert all(hinted(text) for text in ("Binärbaum", "Petri-Netz", "Reihenschaltung", "Zustandsautomat"))
+    assert not any(hinted(text) for text in ("Baumwolle", "Baumol", "Abschaltung", "Petrischale", "zustandslos"))
+
+
+def test_repair_can_leave_every_line_break_alone() -> None:
+    formula = "\\[a\nsim(a, b)\\]"
+    assert repair(formula)[0] == "\\[a\\nsim(a, b)\\]"  # from JSON: \nsim that lost its backslash
+    assert repair(formula, newlines=False) == (formula, [])  # from plain text: a line that starts with "sim"
+    assert repair("\\(\text{x}\\)", newlines=False) == ("\\(\\text{x}\\)", ["\\text"])
+
+
+def test_lint_reads_row_breaks_right() -> None:
+    assert lint({"F": "\\[\\begin{aligned} a &= 1 \\\\[4pt] b &= 2 \\end{aligned}\\]"}) == []
+    assert lint({"F": "\\[\\begin{aligned} a &= 1 \\ \\text{und} \\\\ b &= 2 \\end{aligned}\\]"}) == []
+    assert lint({"F": "\\(a\\\\(b\\)"}) == []

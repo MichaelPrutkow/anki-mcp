@@ -12,10 +12,6 @@ dist/
 .claude/settings.local.json
 .DS_Store
 
-# Old MCPB bundles
-bundle/
-*.mcpb
-
 # Eval results
 evals/results/
 

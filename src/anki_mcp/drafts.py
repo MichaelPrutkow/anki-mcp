@@ -2,10 +2,12 @@
 then draft_commit adds them."""
 
 import asyncio
-import os
 import re
+import time
+import unicodedata
+import zlib
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
@@ -19,7 +21,8 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
 from anki_mcp import numbering
-from anki_mcp.anki import AnkiError, NoteType, deck_query, similar_decks
+from anki_mcp.anki import AnkiError, NoteType, canonical_deck, deck_query, similar_decks
+from anki_mcp.files import locked, write_atomic
 from anki_mcp.images import downscale, local_images, png_bytes, replace_images, upload_images
 from anki_mcp.occlusion import Mask, build_field, draw_masks, find_label, parse_field
 from anki_mcp.server import ADDS, BATCH_PREFIX, CREATED_TAG, DRAFT, READ_ONLY, App, Ctx, app, tool
@@ -55,12 +58,11 @@ class Draft(BaseModel):
     id: str
     title: str | None = None
     deck: str
-    note_type: str
+    note_type: str = ""  # of cards added without one; empty while the draft has only image occlusion cards
     tags: list[str] = []  # given to every card added to the draft
     updated: datetime
     next_n: int = 1
     cards: list[DraftCard] = []
-    version: int = 1  # 2: every card holds all its tags. Before, the draft's tags were added at commit.
 
 
 def _now() -> datetime:
@@ -76,14 +78,6 @@ def _merge_tags(*groups: list[str]) -> list[str]:
     return list(dict.fromkeys(tag for group in groups for item in group for tag in item.split()))
 
 
-def _upgrade(draft: Draft) -> Draft:
-    if draft.version < 2:
-        for card in draft.cards:
-            card.tags = _merge_tags(draft.tags, card.tags)
-        draft.version = 2
-    return draft
-
-
 class DraftStore:
     """One JSON file per draft, so drafts survive restarts. Drafts untouched for 14 days are removed."""
 
@@ -94,21 +88,43 @@ class DraftStore:
         for draft in self.all():
             if not draft.cards or draft.updated < _now() - MAX_AGE:
                 self.delete(draft.id)
+        self._tidy()
+
+    def _tidy(self) -> None:
+        """Remove what a server that was stopped in the middle left behind."""
+        drafts = {path.stem for path in self._root.glob("d_*.json")}
+        an_hour_ago = time.time() - 3600
+        with suppress(OSError):
+            for path in self._root.glob("d_*.lock"):
+                if path.stem not in drafts:
+                    path.unlink(missing_ok=True)
+            for path in self._root.glob("*.tmp"):
+                if path.stat().st_mtime < an_hour_ago:
+                    path.unlink(missing_ok=True)
 
     def create(self, **values: Any) -> Draft:
-        draft = Draft(id="d_" + uuid4().hex[:6], updated=_now(), version=2, **values)
+        draft = Draft(id="d_" + uuid4().hex[:6], updated=_now(), **values)
         self._save(draft)
         return draft
 
     def load(self, draft_id: str) -> Draft:
         path = self._path(draft_id)
-        if not path.exists():
-            raise ToolError(f"Draft '{draft_id}' does not exist. draft_show without an id lists the open drafts.")
-        return _upgrade(Draft.model_validate_json(path.read_text(encoding="utf-8")))
+        try:
+            return Draft.model_validate_json(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ToolError(
+                f"Draft '{draft_id}' does not exist. draft_show without an id lists the open drafts."
+            ) from None
 
     @asynccontextmanager
     async def edit(self, draft_id: str) -> AsyncGenerator[Draft, None]:
-        async with self._locks.setdefault(draft_id, asyncio.Lock()):
+        """Load a draft, and save it when the block ends without an error.
+
+        Every Claude session runs its own server on the same drafts, hence the lock file next to the lock.
+        """
+        self.load(draft_id)  # fails before a lock file is made for a draft that does not exist
+        lock_file = self._path(draft_id).with_suffix(".lock")
+        async with self._locks.setdefault(draft_id, asyncio.Lock()), locked(lock_file):
             draft = self.load(draft_id)
             yield draft
             if draft.cards:
@@ -121,13 +137,14 @@ class DraftStore:
         drafts = []
         for path in self._root.glob("d_*.json"):
             try:
-                drafts.append(_upgrade(Draft.model_validate_json(path.read_text(encoding="utf-8"))))
-            except ValidationError:
+                drafts.append(Draft.model_validate_json(path.read_text(encoding="utf-8")))
+            except (ValidationError, OSError):  # not a draft, or removed by another session just now
                 continue
         return sorted(drafts, key=lambda d: d.updated, reverse=True)
 
     def delete(self, draft_id: str) -> None:
         self._path(draft_id).unlink(missing_ok=True)
+        self._path(draft_id).with_suffix(".lock").unlink(missing_ok=True)
 
     def _path(self, draft_id: str) -> Path:
         if not re.fullmatch(r"d_[0-9a-f]{6}", draft_id):
@@ -135,10 +152,7 @@ class DraftStore:
         return self._root / f"{draft_id}.json"
 
     def _save(self, draft: Draft) -> None:
-        path = self._path(draft.id)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(draft.model_dump_json(indent=1), encoding="utf-8")
-        os.replace(tmp, path)
+        write_atomic(self._path(draft.id), draft.model_dump_json(indent=1))
 
 
 # --- cards as plain text -------------------------------------------------------------
@@ -223,22 +237,45 @@ async def _parse_cards_text(a: App, text: str, note_type: str | None) -> list[Ca
 # --- checks --------------------------------------------------------------------------
 
 
+async def _in_media(a: App, names: Iterable[str]) -> set[str]:
+    """Which of these image files Anki's media folder has."""
+    wanted = set(names)
+    return wanted & set(await a.anki.invoke("getMediaFilesNames", pattern="*")) if wanted else set()
+
+
 async def _check(
     a: App, cards: list[tuple[str, DraftCard]], others: list[DraftCard]
-) -> tuple[list[str], dict[str, str | None]]:
-    """Check new or changed cards against Anki and the rest of the draft. Normalizes field names in place.
+) -> tuple[list[str], dict[str, str | None], set[str]]:
+    """Check new or changed cards against Anki and the rest of the draft. Normalizes field and deck names in place.
 
-    Returns the errors, and the decks that do not exist yet with an existing deck the name may have meant.
+    Returns the errors, the decks that do not exist yet with an existing deck the name may have meant, and
+    the decks that exist.
     """
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
     for other in others:
-        nt = await a.note_types.get(other.note_type)
+        try:
+            nt = await a.note_types.get(other.note_type)
+        except AnkiError:
+            continue  # its note type is gone from Anki: draft_commit says so, the other cards are not held up
         seen.add((other.note_type, strip_html(other.fields.get(nt.fields[0], "")).lower()))
 
     decks = set(await a.anki.invoke("deckNames"))
+    not_in_folder = {
+        name
+        for _, card in cards
+        for value in card.fields.values()
+        for name in local_images(value)
+        if not a.images.has(name)
+    }
+    in_anki = await _in_media(a, not_in_folder)  # an image of an existing note can be used again
     to_ask: list[tuple[str, DraftCard, NoteType]] = []
     for label, card in cards:
+        # Anki ignores case in deck names: 'math' would go into 'Math', and the draft should say so.
+        card.deck = canonical_deck(card.deck, decks)
+        if not card.deck.strip(":"):
+            errors.append(f"{label}: the deck has no name")
+            continue
         if card.deck not in decks:
             # A bare subdeck name would silently create a new top-level deck.
             similar = [d for d in decks if d.lower().endswith("::" + card.deck.lower())]
@@ -255,7 +292,7 @@ async def _check(
             errors.append(f"{label}: unknown fields {unknown}. {card.note_type} has: {', '.join(nt.fields)}")
             continue
         card.fields = fields = {name: numbering.strip(value) for name, value in fields.items()}
-        missing = [name for value in fields.values() for name in local_images(value) if not a.images.has(name)]
+        missing = [name for value in fields.values() for name in local_images(value) if name in not_in_folder - in_anki]
         if missing:
             errors.append(f"{label}: no image {', '.join(missing)} in {a.images.folder}. Create it first.")
             continue
@@ -268,9 +305,10 @@ async def _check(
 
     if to_ask:
         # Decks that do not exist yet are created by draft_commit. Anki's duplicate check is collection-wide anyway.
+        existing = "Default" if "Default" in decks else min(decks)
         notes = [
             {
-                "deckName": card.deck if card.deck in decks else "Default",
+                "deckName": card.deck if card.deck in decks else existing,
                 "modelName": card.note_type,
                 "fields": card.fields,
                 "tags": card.tags,
@@ -292,16 +330,27 @@ async def _check(
     for deck in sorted({card.deck for _, card in cards} - decks):
         similar = similar_decks(deck, decks)
         new_decks[deck] = similar[0] if similar else None
-    return errors, new_decks
+    return errors, new_decks, decks
 
 
-def _repair(cards: list[DraftCard]) -> list[list[str]]:
-    """Repair the fields of the cards in place. Returns, per card, what was repaired in which field."""
+def _repair(cards: list[DraftCard], newlines: bool = True, only: list[set[str]] | None = None) -> list[list[str]]:
+    """Repair the fields of the cards in place. Returns, per card, what was repaired in which field.
+
+    newlines=False for cards that came as plain text: there a line break in a formula is no LaTeX command that
+    lost its backslash. 'only' names, per card and in lower case, the fields that were sent just now; the others
+    were repaired when they came.
+    """
     repaired = []
-    for card in cards:
+    for i, card in enumerate(cards):
         done = []
         for name, value in list(card.fields.items()):
-            card.fields[name], what = repair(value)
+            if only is not None and name.strip().lower() not in only[i]:
+                continue
+            fixed, what = repair(value, newlines=newlines)
+            with_breaks = line_breaks_to_html(fixed.strip("\n"))
+            if with_breaks != fixed.strip("\n"):
+                what.append("line breaks as <br>")
+            card.fields[name] = with_breaks
             if what:
                 done.append(f"{name} {', '.join(what)}")
         repaired.append(done)
@@ -312,7 +361,7 @@ def _repair_lines(cards: list[DraftCard], repaired: list[list[str]]) -> list[str
     return [f"#{card.n} " + "; ".join(done) for card, done in zip(cards, repaired, strict=True) if done]
 
 
-REPAIRED = "Repaired (LaTeX that lost its backslash in JSON, a '<' HTML would misread):"
+REPAIRED = "Repaired (LaTeX that lost its backslash in JSON, a '<' HTML would misread, line breaks):"
 
 
 def _warnings(cards: list[DraftCard], note_types: dict[str, NoteType]) -> list[str]:
@@ -395,11 +444,13 @@ async def _similar(
 
 
 # Topics that exams usually show as a drawing. German compounds ("Binärbaum", "Zustandsdiagramm") match too,
-# words like "automatisch", "Kryptographie" or "Biographie" do not.
+# words like "automatisch", "Kryptographie", "Baumwolle", "Abschaltung" or "Petrischale" do not.
 _DRAWN = re.compile(
-    r"(?<!para)(?<!photo)graph(?!ie|y\b|ic)|\b[bd]fs\b|dijkstra|kruskal|prim's|\bheap|baum|\btrees?\b|\bavl\b|"
-    r"rot-schwarz|red-black|automat(?!is|ic|io)|\b[dn]fa\b|\bnea\b|\bdea\b|state machine|zustands|schaltung|"
-    r"circuit|petri|\buml\b|diagram|\bplot|skizz|sketch",
+    r"(?<!para)(?<!photo)graph(?!ie|y\b|ic)|\b[bd]fs\b|dijkstra|kruskal|prim's|\bheap|"
+    r"baum(?!ol|woll|arkt|aßnahm|aterial|aschine)|\btrees?\b|\bavl\b|rot-schwarz|red-black|automat(?!is|ic|io)|"
+    r"\b[dn]fa\b|\bnea\b|\bdea\b|state machine|zustands(?:diagramm|automat|maschine|übergang|graph)|"
+    r"(?<!ab)(?<!ein)(?<!aus)(?<!um)(?<!zu)(?<!frei)(?<!gleich)schaltung|circuit|petri[- ]?net|\buml\b|diagram|"
+    r"\bplot|skizz|sketch",
     re.IGNORECASE,
 )
 
@@ -421,6 +472,12 @@ def _section(title: str, items: list[str]) -> list[str]:
 # --- how cards look in the chat ------------------------------------------------------
 
 
+def _mask_preview(image: str, masks: list[Mask]) -> str:
+    """File name of the picture that shows an image with these masks: every occlusion card has its own."""
+    drawn = zlib.crc32(build_field(masks, False).encode()) & 0xFFFF
+    return f"{Path(image).stem}-masks-{drawn:04x}.png"
+
+
 def _header(draft: Draft) -> str:
     title = f' "{draft.title}"' if draft.title else ""
     return f"Draft {draft.id}{title}, deck {draft.deck}"
@@ -438,7 +495,7 @@ def _card_text(card: DraftCard, nt: NoteType | None, deck: str, common: set[str]
         head += f" ({_count(len(masks), 'mask')}, {_count(groups, 'card')}, {mode})"
         images = local_images(fields.get(nt.io_fields.get("image", ""), ""))
         if images:
-            head += f", masks drawn in {Path(images[0]).stem}-masks.png"
+            head += f", masks drawn in previews/{_mask_preview(images[0], masks)}"
     if card.deck != deck:
         head += f", deck {card.deck}"
 
@@ -500,6 +557,8 @@ async def _append(a: App, draft_id: str | None, cards: list[DraftCard], title: s
     async with a.drafts.edit(draft_id) as draft:
         if title:
             draft.title = title
+        if not draft.note_type:  # a draft that began with an image occlusion card
+            draft.note_type = new.get("note_type", "")
         for card in cards:
             card.n = draft.next_n
             draft.next_n += 1
@@ -569,6 +628,11 @@ async def draft_add(
         return f"card {i + 1}" if cards_text is not None else f"cards[{i}]"
 
     lacking = [label(i) for i, c in enumerate(items) if not (c.deck or deck) or not (c.note_type or note_type)]
+    if lacking and draft_id:
+        raise ToolError(
+            f"Draft {draft_id} has only image occlusion cards so far, so it has no note type for these cards. "
+            "Pass 'note_type'."
+        )
     if lacking:
         raise ToolError(
             "A new draft needs 'deck' and 'note_type', for the call or for each card. Missing for "
@@ -585,12 +649,12 @@ async def draft_add(
         )
         for c in items
     ]
-    repaired = _repair(new)
-    errors, new_decks = await _check(a, [(label(i), card) for i, card in enumerate(new)], others)
+    repaired = _repair(new, newlines=cards_text is None)
+    errors, new_decks, decks = await _check(a, [(label(i), card) for i, card in enumerate(new)], others)
     if errors:
         raise ToolError("Nothing was added. Fix these and send all cards again:\n" + "\n".join(errors))
     defaults = {
-        "deck": deck or new[0].deck,
+        "deck": canonical_deck(deck, decks) if deck else new[0].deck,
         "note_type": note_type or new[0].note_type,
         "tags": _merge_tags(tags or []),
     }
@@ -624,7 +688,9 @@ class MaskIn(BaseModel):
         max_length=4,
         description="Area to hide instead of a label: [left, top, right, bottom] as fractions (0-1) of the image",
     )
-    group: int | None = Field(default=None, description="Masks with the same group are asked together on one card")
+    group: int | None = Field(
+        default=None, ge=1, description="Masks with the same group (1, 2, ...) are asked together on one card"
+    )
 
 
 @tool("Add an image occlusion card to a draft", DRAFT)
@@ -643,6 +709,10 @@ async def draft_add_occlusion(
         list[str] | None, Field(description="Tags for this card. A new draft also gives them to later cards")
     ] = None,
     title: Annotated[str | None, Field(description="A short name for the draft")] = None,
+    note_type: Annotated[
+        str | None,
+        Field(description="Only if the collection has several Image Occlusion note types: the one to use"),
+    ] = None,
 ) -> list[Any]:
     """Add an Image Occlusion note (Anki 23.10+) to a draft. Each mask, or each group of masks, becomes one card.
 
@@ -655,7 +725,13 @@ async def draft_add_occlusion(
             "There is no Image Occlusion note type. It needs Anki 23.10 or newer; "
             "then in Anki: Tools > Manage Note Types > Add > 'Add: Image Occlusion'."
         )
-    nt = io_types[0]
+    nt = next((t for t in io_types if not note_type or t.name.lower() == note_type.strip().lower()), None)
+    io = (nt.io_fields or {}) if nt else {}
+    if nt is None:
+        names = ", ".join(t.name for t in io_types)
+        raise ToolError(f"'{note_type}' is not an Image Occlusion note type. The collection has: {names}")
+    if "occlusion" not in io or "image" not in io:
+        raise ToolError(f"The note type '{nt.name}' has lost its Occlusion or Image field. Add a new one in Anki.")
     others: list[DraftCard] = []
     base_tags: list[str] = []
     if draft_id:
@@ -694,7 +770,6 @@ async def draft_add_occlusion(
     if problems:
         raise ToolError("Nothing was added:\n" + "\n".join(problems))
 
-    io = nt.io_fields or {}
     fields = {
         io["occlusion"]: build_field(resolved, hide_all),
         io["image"]: staged.tag(),
@@ -705,14 +780,15 @@ async def draft_add_occlusion(
         deck=deck, note_type=nt.name, fields=fields, tags=_merge_tags(base_tags, tags or []), allow_duplicate=True
     )
     _repair([card])
-    errors, new_decks = await _check(a, [("card", card)], others)
+    errors, new_decks, _ = await _check(a, [("card", card)], others)
     if errors:
         raise ToolError("Nothing was added:\n" + "\n".join(errors))
-    draft = await _append(a, draft_id, [card], title, deck=deck, note_type=nt.name, tags=_merge_tags(tags or []))
+    # Without a note type: a later draft_add names its own, an Image Occlusion note cannot hold its cards.
+    draft = await _append(a, draft_id, [card], title, deck=card.deck, tags=_merge_tags(tags or []))
 
     with Image.open(staged.path) as img:
         preview = draw_masks(img.convert("RGB"), resolved)
-    a.images.save_preview(preview, f"{staged.path.stem}-masks.png")
+    a.images.save_preview(preview, _mask_preview(staged.name, resolved))
     blocks = ["\n".join(_added(draft, [card], new_decks)), *await _cards_text(a, draft, [card]), NEXT_STEP]
     text = "\n\n".join(blocks)
     return [text, McpImage(data=png_bytes(downscale(preview, 800)), format="png")]
@@ -723,6 +799,12 @@ class EditIn(BaseModel):
     fields: dict[str, str] | None = Field(default=None, description="Only the fields that change")
     tags: list[str] | None = Field(default=None, description="Replaces all tags of the card")
     deck: str | None = Field(default=None, description="Moves the card to this deck (full name)")
+    note_type: str | None = Field(
+        default=None, description="Changes the note type. Send all fields with it, under the new type's names"
+    )
+    allow_duplicate: bool | None = Field(
+        default=None, description="true: keep the card although its first field already exists in Anki"
+    )
     remove: bool = Field(default=False, description="Remove the card from the draft")
 
 
@@ -787,6 +869,7 @@ async def draft_edit(
 
         work = {n: card.model_copy(deep=True) for n, card in by_n.items()}
         touched: set[int] = set()
+        sent: dict[int, set[str]] = {}  # the fields that changed, in lower case: only they are repaired
         report = []
         for r in replace or []:
             pattern, replacement = _replacer(r)
@@ -799,6 +882,7 @@ async def draft_edit(
                         card.fields[name], count = pattern.subn(replacement, value)
                         if count:
                             hits[n] = hits.get(n, 0) + count
+                            sent.setdefault(n, set()).add(name.lower())
             touched |= set(hits)
             found = f"{_count(sum(hits.values()), 'time')} in {_numbers(list(hits))}" if hits else "not found"
             report.append(f"'{truncate(r.find, 40)}': {found}")
@@ -808,21 +892,28 @@ async def draft_edit(
             if e.remove:
                 continue
             card = work[e.card]
+            if e.note_type and e.note_type.strip().lower() != card.note_type.lower():
+                if not e.fields:
+                    raise ToolError(f"#{e.card}: with a new note type, send all fields under its field names.")
+                card.note_type, card.fields = e.note_type.strip(), {}
             if e.fields:
                 card.fields = {**card.fields, **e.fields}
+                sent.setdefault(e.card, set()).update(name.strip().lower() for name in e.fields)
             if e.tags is not None:
                 card.tags = _merge_tags(e.tags)
             if e.deck:
                 card.deck = e.deck
+            if e.allow_duplicate is not None:
+                card.allow_duplicate = e.allow_duplicate
             touched.add(e.card)
         touched -= removed
 
         changed = [work[n] for n in sorted(touched)]
         for card in changed:
             card.error = None
-        repaired = _repair(changed)
+        repaired = _repair(changed, only=[sent.get(card.n, set()) for card in changed])
         others = [card for card in draft.cards if card.n not in touched | removed]
-        errors, new_decks = await _check(a, [(f"#{card.n}", card) for card in changed], others)
+        errors, new_decks, _ = await _check(a, [(f"#{card.n}", card) for card in changed], others)
         if errors:
             raise ToolError("Nothing was changed:\n" + "\n".join(errors))
         draft.cards = [work[card.n] if card.n in touched else card for card in draft.cards if card.n not in removed]
@@ -866,9 +957,39 @@ async def draft_show(
         return "\n".join(lines)
 
     draft = a.drafts.load(draft_id)
+    missing = sorted(set(cards or []) - {card.n for card in draft.cards})
+    if missing:
+        raise ToolError(f"Draft {draft_id} has no card {_numbers(missing)}. It has {_numbers(draft.cards)}.")
     shown = [card for card in draft.cards if cards is None or card.n in cards]
     header = f"{_header(draft)}: {_count(len(draft.cards), 'card')}, none of them is in Anki yet."
     return "\n\n".join([header, *await _cards_text(a, draft, shown)])
+
+
+async def _added_all_the_same(
+    a: App, batch_id: str, sent: list[tuple[DraftCard, NoteType, dict[str, str]]], failure: AnkiError
+) -> list[Any]:
+    """After the request that adds the notes failed: per note its id if it is in Anki all the same, found by
+    the batch tag and the first field, and the failure otherwise."""
+
+    def key(note_type: str, first: str) -> tuple[str, str]:
+        return note_type, strip_html(unicodedata.normalize("NFC", numbering.strip(first)))
+
+    try:
+        infos = await numbering.notes(a.anki, f'"tag:{BATCH_PREFIX}{batch_id}"')
+    except AnkiError:
+        raise ToolError(
+            f"{failure} Some of the cards may be in Anki all the same. When Anki answers again, search_notes "
+            f"'tag:{BATCH_PREFIX}{batch_id}' shows them and delete_notes removes them. The draft still has every card."
+        ) from None
+    found: dict[tuple[str, str], list[int]] = {}
+    for info in sorted(infos, key=lambda info: info["noteId"]):
+        first = min(info["fields"].values(), key=lambda field: field["order"])["value"]
+        found.setdefault(key(info["modelName"], first), []).append(info["noteId"])
+    results: list[Any] = []
+    for _, nt, fields in sent:
+        ids = found.get(key(nt.name, fields.get(nt.fields[0], "")))
+        results.append(ids.pop(0) if ids else failure)
+    return results
 
 
 @tool("Add draft cards to Anki", ADDS)
@@ -908,23 +1029,34 @@ async def draft_commit(
             )
 
         decks = set(await a.anki.invoke("deckNames"))
-        for deck in sorted({card.deck for card in selected} - decks):
-            await a.anki.invoke("createDeck", deck=deck)
-        images = sorted({name for card in selected for value in card.fields.values() for name in local_images(value)})
-        stored = await upload_images(a, images)
+        images = {name for card in selected for value in card.fields.values() for name in local_images(value)}
+        in_folder = sorted(name for name in images if a.images.has(name))
+        stored = await upload_images(a, in_folder)
+        in_anki = await _in_media(a, images - set(in_folder))
 
         ready: list[tuple[DraftCard, NoteType, dict[str, str]]] = []
         for card in selected:
-            failed = [name for value in card.fields.values() for name in local_images(value) if name not in stored]
-            if failed:
+            card.error = None
+            card.deck = canonical_deck(card.deck, decks)  # a deck made since the card was checked
+            used = [name for value in card.fields.values() for name in local_images(value)]
+            gone = [name for name in used if name not in in_folder and name not in in_anki]
+            failed = [name for name in used if name in in_folder and name not in stored]
+            if gone:
+                card.error = f"the image {', '.join(gone)} is no longer in {a.images.folder}"
+            elif failed:
                 card.error = f"could not copy {', '.join(failed)} to Anki"
-                continue
-            fields = {name: replace_images(value, stored) for name, value in card.fields.items()}
-            ready.append((card, await a.note_types.get(card.note_type), fields))
+            else:
+                try:
+                    nt = await a.note_types.get(card.note_type)
+                except AnkiError as exc:  # the note type was renamed or deleted in Anki since
+                    card.error = str(exc)
+                    continue
+                ready.append((card, nt, {name: replace_images(value, stored) for name, value in card.fields.items()}))
 
         created: list[int] = []
         added: list[DraftCard] = []
         numbers: list[str] = []
+        highest: dict[int, int] = {}
         async with a.numbering.lock():
             copied = await numbering.copies(a.anki, [(nt, fields) for _, nt, fields in ready])
             fresh = []
@@ -933,6 +1065,25 @@ async def draft_commit(
                     item[0].error = DUPLICATE
                 else:
                     fresh.append(item)
+            # Asked once more, before anything changes: a card Anki will not take must not leave an empty deck.
+            stand_in = "Default" if "Default" in decks else min(decks)
+            askable = [
+                {
+                    "deckName": card.deck if card.deck in decks else stand_in,
+                    "modelName": card.note_type,
+                    "fields": fields,
+                    "tags": card.tags,
+                    "options": {"allowDuplicate": card.allow_duplicate},
+                }
+                for card, _, fields in fresh
+            ]
+            answers = await a.anki.invoke("canAddNotesWithErrorDetail", notes=askable) if askable else []
+            for (card, _, _), answer in zip(fresh, answers, strict=True):
+                if not answer["canAdd"]:
+                    card.error = answer["error"]
+            fresh = [item for item in fresh if not item[0].error]
+            for deck in sorted({card.deck for card, _, _ in fresh} - decks):
+                await a.anki.invoke("createDeck", deck=deck)
             given = await numbering.allocate(a.anki, a.numbering, [(card.deck, nt, f) for card, nt, f in fresh])
             notes = [
                 {
@@ -944,7 +1095,10 @@ async def draft_commit(
                 }
                 for card, _, fields in fresh
             ]
-            results = await a.anki.multi([("addNote", {"note": note}) for note in notes]) if notes else []
+            try:
+                results = await a.anki.multi([("addNote", {"note": note}) for note in notes]) if notes else []
+            except AnkiError as failure:  # Anki timed out or went away, possibly with some of the notes added
+                results = await _added_all_the_same(a, batch_id, fresh, failure)
             sent = [card for card, _, _ in fresh]
             for card, result, number in zip(sent, results, given, strict=True):
                 if not isinstance(result, int):
@@ -953,8 +1107,10 @@ async def draft_commit(
                 created.append(result)
                 added.append(card)
                 if number:
-                    a.numbering.set(*number)
+                    highest[number[0]] = max(number[1], highest.get(number[0], 0))
                     numbers.append(f"#{card.n} is {numbering.series_of(card.deck)} #{number[1]}")
+            for deck_id, number in highest.items():
+                a.numbering.set(deck_id, number)
         done = {card.n for card in added}
         draft.cards = [card for card in draft.cards if card.n not in done]
         failed_cards = [card for card in selected if card.n not in done]

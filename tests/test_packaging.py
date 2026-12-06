@@ -1,8 +1,13 @@
+import asyncio
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from anki_mcp import collection, drafts, images, stats, youtube  # noqa: F401  importing registers the tools
+from anki_mcp.server import mcp
 
 ROOT = Path(__file__).parents[1]
 EXPORT = ["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt", "--quiet"]
@@ -12,6 +17,17 @@ def test_requirements_match_the_lockfile() -> None:
     # server.py installs from requirements.txt when only Anki's Python is there.
     exported = subprocess.run(EXPORT, cwd=ROOT, capture_output=True, text=True, check=True).stdout
     assert (ROOT / "requirements.txt").read_text() == exported, f"Run: {' '.join(EXPORT)} > requirements.txt"
+
+
+def test_the_evals_mock_the_tools_the_server_has() -> None:
+    # `claude plugin eval` shows Claude the tools listed in _tools.json, so it has to be the server's own list.
+    tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in asyncio.run(mcp.list_tools())]
+    live = json.dumps({"tools": tools}, indent=1, ensure_ascii=False) + "\n"
+    listed = ROOT / "evals" / "mocks" / "anki" / "_tools.json"
+    update = "UPDATE_TOOLS=1 uv run pytest tests/test_packaging.py"
+    if os.environ.get("UPDATE_TOOLS"):
+        listed.write_text(live, encoding="utf-8")
+    assert listed.read_text(encoding="utf-8") == live, f"The tools changed. Run: {update}"
 
 
 def test_versions_agree() -> None:

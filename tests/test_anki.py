@@ -5,7 +5,8 @@ import httpx
 import pytest
 
 from anki_mcp import anki as anki_module
-from anki_mcp.anki import AnkiClient, AnkiError
+from anki_mcp import numbering
+from anki_mcp.anki import AnkiClient, AnkiError, NoteType, canonical_deck, is_local, similar_decks
 
 pytestmark = pytest.mark.anyio
 
@@ -69,3 +70,42 @@ async def test_note_types_load_right_after_the_computer_starts(monkeypatch: pyte
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         note_types = anki_module.NoteTypes(AnkiClient(http, "http://127.0.0.1:8765"))
         assert [nt.name for nt in await note_types.all()] == ["Basic"]
+
+
+async def test_a_connection_that_breaks_off_is_explained() -> None:
+    def hang_up(request: httpx.Request) -> httpx.Response:
+        raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(hang_up)) as http:
+        with pytest.raises(AnkiError, match="connection to Anki broke off"):
+            await AnkiClient(http, "http://127.0.0.1:8765").invoke("deckNames")
+
+
+def test_deck_names_as_anki_reads_them() -> None:
+    decks = ["Math", "Math::Analysis", "TUM::GDB"]
+    assert canonical_deck("math::analysis", decks) == "Math::Analysis"
+    assert canonical_deck(" MATH::Neu::Unter ", decks) == "Math::Neu::Unter"
+    assert canonical_deck("Physik", decks) == "Physik"
+    assert similar_decks("math", decks) == ["Math"]
+    assert similar_decks("3 Semester::gdb", decks) == ["TUM::GDB"]
+
+
+def test_which_urls_are_this_computer() -> None:
+    here = ("http://127.0.0.1:8765", "http://localhost:8765", "http://[::1]:8765", "http://anki.localhost:8765")
+    elsewhere = ("http://192.168.1.5:8765", "https://example.com", "http://localhost.example.com:8765", "nonsense")
+    assert all(is_local(url) for url in here)
+    assert not any(is_local(url) for url in elsewhere)
+
+
+def test_the_number_goes_into_a_field_the_front_shows() -> None:
+    # Image Occlusion Enhanced: the first field is an id the card never shows.
+    fields = [{"name": name, "ord": i} for i, name in enumerate(["ID (hidden)", "Header", "Image", "Remarks"])]
+    front = "{{#Header}}<div>{{Header}}</div>{{/Header}}{{Image}}"
+    back = "{{FrontSide}}{{Remarks}}"
+    enhanced = NoteType.from_anki(
+        {"name": "IOE", "type": 0, "flds": fields, "tmpls": [{"ord": 0, "qfmt": front, "afmt": back}]}
+    )
+    assert enhanced.front == ("Header", "Image")
+    assert numbering._field_for(enhanced, {}) == "Header"
+    without_templates = NoteType.from_anki({"name": "Basic", "type": 0, "flds": fields[1:]})
+    assert numbering._field_for(without_templates, {}) == "Header"

@@ -1,12 +1,16 @@
 """Figures in PDFs: finding them with their captions, cutting them out, and a page overview for Claude."""
 
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pdfplumber
 from mcp.server.mcpserver.exceptions import ToolError
+from pdfminer.psexceptions import PSException
+from pdfplumber.utils.exceptions import PdfminerException
 from PIL import Image, ImageDraw
 
 _CAPTION = re.compile(r"^(abb\.?|abbildung|fig\.?|figure|grafik|tab\.?|tabelle)\s*\d", re.IGNORECASE)
@@ -27,6 +31,19 @@ class Figure:
     caption: str | None = None
 
 
+@contextmanager
+def _open(path: Path) -> Generator[Any, None, None]:
+    try:
+        pdf = pdfplumber.open(path)
+    except (PdfminerException, PSException, OSError, ValueError) as exc:
+        cause = exc.args[0] if exc.args and isinstance(exc.args[0], Exception) else exc
+        raise ToolError(
+            f"{path.name} could not be opened as a PDF ({type(cause).__name__}). Is it damaged or password-protected?"
+        ) from None
+    with pdf:
+        yield pdf
+
+
 def page_of(figure_id: str) -> int:
     match = _FIGURE_ID.fullmatch(figure_id)
     if not match:
@@ -44,7 +61,7 @@ def parse_pages(spec: str, count: int) -> list[int]:
         raise ToolError(f"'{spec}' is not a page list. Examples: '3', '2-5', '2-5,8'.") from None
     if not pages:
         raise ToolError(f"No pages selected. The PDF has {count} pages.")
-    return sorted(pages)[:MAX_PAGES]
+    return sorted(pages)
 
 
 def _merge(boxes: list[list[float]], gap: float) -> list[list[float]]:
@@ -68,6 +85,7 @@ def _merge(boxes: list[list[float]], gap: float) -> list[list[float]]:
 
 def _page_figures(page: Any, page_no: int) -> list[Figure]:
     width, height = float(page.width), float(page.height)
+    left0, top0 = float(page.bbox[0]), float(page.bbox[1])  # not (0, 0) on pages that were cropped
     area = width * height
     objects = (page.rects + page.lines + page.curves)[:MAX_OBJECTS]
     boxes = [
@@ -89,22 +107,31 @@ def _page_figures(page: Any, page_no: int) -> list[Figure]:
                 caption = line["text"].strip()
                 break
         # Drawings may reach past the page edge.
-        box = (max(x0 / width, 0.0), max(top / height, 0.0), min(x1 / width, 1.0), min(bottom / height, 1.0))
+        box = (
+            max((x0 - left0) / width, 0.0),
+            max((top - top0) / height, 0.0),
+            min((x1 - left0) / width, 1.0),
+            min((bottom - top0) / height, 1.0),
+        )
         figures.append(Figure(f"p{page_no}f{i}", page_no, box, caption))
     return figures
 
 
-def find_figures(path: Path, pages: str) -> tuple[list[int], list[Figure]]:
-    """Raster images and clusters of vector graphics on the given pages. Returns (pages, figures)."""
-    with pdfplumber.open(path) as pdf:
-        selected = parse_pages(pages, len(pdf.pages))
+def find_figures(path: Path, pages: str) -> tuple[list[int], list[Figure], int]:
+    """Raster images and clusters of vector graphics on the given pages, at most MAX_PAGES of them.
+
+    Returns the pages searched, the figures and how many of the pages asked for were left out.
+    """
+    with _open(path) as pdf:
+        wanted = parse_pages(pages, len(pdf.pages))
+        selected = wanted[:MAX_PAGES]
         figures = [f for page_no in selected for f in _page_figures(pdf.pages[page_no - 1], page_no)]
-    return selected, figures
+    return selected, figures, len(wanted) - len(selected)
 
 
 def figure_box(path: Path, figure_id: str) -> Box:
     page = page_of(figure_id)
-    _, figures = find_figures(path, str(page))
+    _, figures, _ = find_figures(path, str(page))
     for f in figures:
         if f.id == figure_id:
             return f.box
@@ -125,10 +152,11 @@ def _render(page: Any, dpi: int) -> Image.Image:
 def crop(path: Path, page_no: int, box: Box, dpi: int = 200) -> tuple[Image.Image, list[dict[str, Any]]]:
     """Render a region of a page. Returns the image and the words inside it, positioned relative to the crop."""
     left, top, right, bottom = box
-    with pdfplumber.open(path) as pdf:
+    with _open(path) as pdf:
         page = _page(pdf, page_no)
-        x0, y0 = left * float(page.width), top * float(page.height)
-        x1, y1 = right * float(page.width), bottom * float(page.height)
+        left0, top0 = float(page.bbox[0]), float(page.bbox[1])  # not (0, 0) on pages that were cropped
+        x0, y0 = left0 + left * float(page.width), top0 + top * float(page.height)
+        x1, y1 = left0 + right * float(page.width), top0 + bottom * float(page.height)
         image = _render(page.crop((x0, y0, x1, y1)), dpi)
         words = page.within_bbox((x0, y0, x1, y1)).extract_words()
     labels = [
@@ -146,7 +174,7 @@ def crop(path: Path, page_no: int, box: Box, dpi: int = 200) -> tuple[Image.Imag
 
 def overview(path: Path, page_no: int, figures: list[Figure], dpi: int = 100) -> Image.Image:
     """The page with the found figures as numbered boxes and a 10 % grid, so Claude can name any region."""
-    with pdfplumber.open(path) as pdf:
+    with _open(path) as pdf:
         image = _render(_page(pdf, page_no), dpi)
     draw = ImageDraw.Draw(image)
     w, h = image.size

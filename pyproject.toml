@@ -27,7 +27,9 @@ classifiers = [
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.400",
     "pytest>=8.4",
+    "ruff>=0.17",
 ]
 
 [project.urls]

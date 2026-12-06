@@ -12,7 +12,7 @@ The deck Math::Analysis holds these three notes, all written by the user (none h
 
 A query matches a note if it names its id (nid:...), the deck Math::Analysis, or a word from the note (Kettenregel or chain rule for the first, Taylor for the second, gleichmäßig or stetig for the third). Answer with the matching notes, newest first, in exactly this shape:
 
-<number> notes match '<query from the call>', showing the newest <number>:
+<number> notes match '<query from the call>', showing the newest <number>, all in deck Math::Analysis:
 <one line per matching note, exactly as above>
 
 If no note matches, answer exactly:

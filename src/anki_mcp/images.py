@@ -10,7 +10,9 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,18 +21,18 @@ from typing import Annotated, Any
 import httpx
 from mcp.server.mcpserver import Image as McpImage
 from mcp.server.mcpserver.exceptions import ToolError
-from PIL import Image, ImageChops, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 from pydantic import Field
 
 from anki_mcp import pdf
-from anki_mcp.server import DRAFT, READ_ONLY, App, Ctx, app, tool
+from anki_mcp.server import DRAFT, DRAFT_WEB, READ_ONLY, App, Ctx, app, tool
+from anki_mcp.text import IMAGE_SRC, image_name
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 MAX_DOWNLOAD_BYTES = 10_000_000
 MAX_PX = 1200
 THUMBNAIL_PX = 512
-
-_IMG_SRC = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
+PREVIEW_DAYS = 14  # pictures of the masks are only for looking at while a card is drafted
 
 
 @dataclass
@@ -47,19 +49,26 @@ class StagedImage:
 
 
 class ImageStore:
-    """PNG files in a folder the user can open. Text positions for image occlusion live in a hidden subfolder."""
+    """Image files in a folder the user can open. Text positions for image occlusion live in a hidden subfolder,
+    pictures of the masks in "previews"."""
 
     def __init__(self, folder: Path):
         self.folder = folder
+        self.previews = folder / "previews"
         self._labels = folder / ".labels"
 
-    def save(self, image: Image.Image, name: str, labels: list[dict[str, Any]] | None = None) -> StagedImage:
-        """Save under the given name. If a different image already has that name, a number is appended."""
+    def save(
+        self, image: Image.Image, name: str, labels: list[dict[str, Any]] | None = None, photo: bool = False
+    ) -> StagedImage:
+        """Save under the given name. If a different image already has that name, a number is appended.
+
+        Drawings become PNG. A photo stays JPEG: as PNG it would be many times the size in every sync.
+        """
         self._labels.mkdir(parents=True, exist_ok=True)
-        data = png_bytes(image)
+        data, suffix = (jpeg_bytes(image), "jpg") if photo else (png_bytes(image), "png")
         stem, n = _file_stem(name), 1
         while True:
-            filename = f"{stem}.png" if n == 1 else f"{stem}-{n}.png"
+            filename = f"{stem}.{suffix}" if n == 1 else f"{stem}-{n}.{suffix}"
             path = self.folder / filename
             if not path.exists() or path.read_bytes() == data:
                 break
@@ -74,10 +83,24 @@ class ImageStore:
 
     def save_preview(self, image: Image.Image, name: str) -> Path:
         """A picture only for the user to look at. Replaces an older one with the same name."""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / name
+        self.previews.mkdir(parents=True, exist_ok=True)
+        path = self.previews / name
         path.write_bytes(png_bytes(image))
         return path
+
+    def tidy(self) -> None:
+        """Remove what nothing uses any more: old pictures of masks, and text positions of images that are gone."""
+        too_old = time.time() - PREVIEW_DAYS * 86400
+        for folder, unused in (
+            (self.previews, lambda file: file.suffix == ".png" and file.stat().st_mtime < too_old),
+            (self._labels, lambda file: file.suffix == ".json" and not (self.folder / file.stem).is_file()),
+        ):
+            try:
+                for file in list(folder.iterdir()):
+                    if file.is_file() and unused(file):
+                        file.unlink(missing_ok=True)
+            except OSError:
+                pass  # no such folder yet, or not ours to change
 
     def get(self, name: str) -> StagedImage:
         if not self.has(name):
@@ -99,31 +122,74 @@ def _file_stem(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_only).strip("-")[:60] or "image"
 
 
+def pictures_folder() -> Path:
+    """Where the images go: "Anki MCP" in the user's pictures folder."""
+    pictures = Path.home() / "Pictures"
+    folder = pictures / "Anki MCP"
+    old = pictures / "Anki for Claude"  # the folder's name before version 3 (October 2026); drop this in 2027
+    if old.is_dir() and not folder.exists():
+        old.rename(folder)
+    if folder.exists() or pictures.is_dir() or sys.platform != "linux":
+        return folder
+    try:  # Linux names the pictures folder in the user's language (~/Bilder)
+        named = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return folder
+    localized = Path(named.stdout.strip() or pictures)
+    return localized / "Anki MCP" if localized.is_dir() and localized != Path.home() else folder
+
+
 def local_images(value: str) -> list[str]:
     """File names of the images in a field, without web and data URLs."""
-    return [m[2] for m in _IMG_SRC.finditer(value) if not m[2].startswith(("http://", "https://", "data:"))]
+    names = (image_name(m, 2) for m in IMAGE_SRC.finditer(value))
+    return [name for name in names if name and not name.startswith(("http://", "https://", "data:"))]
 
 
 def replace_images(value: str, names: dict[str, str]) -> str:
-    return _IMG_SRC.sub(lambda m: m[1] + names.get(m[2], m[2]) + m[3], value)
+    """Give the images the names Anki stored them under."""
+
+    def renamed(m: re.Match[str]) -> str:
+        name = image_name(m, 2)
+        return f'{m[1]}src="{names[name]}"' if name in names else m[0]
+
+    return IMAGE_SRC.sub(renamed, value)
 
 
 async def upload_images(a: App, names: list[str]) -> dict[str, str]:
     """Copy images from the folder into Anki's media. Returns file name -> name in Anki; failed ones are missing."""
-    if not names:
-        return {}
-    calls = []
+    calls, sent = [], []
     for name in names:
-        data = base64.b64encode((a.images.folder / name).read_bytes()).decode()
+        try:
+            data = base64.b64encode((a.images.folder / name).read_bytes()).decode()
+        except OSError:  # deleted or moved since the card was drafted
+            continue
         calls.append(("storeMediaFile", {"filename": name, "data": data, "deleteExisting": False}))
+        sent.append(name)
+    if not calls:
+        return {}
     results = await a.anki.multi(calls)
-    return {name: result for name, result in zip(names, results, strict=True) if isinstance(result, str)}
+    return {name: result for name, result in zip(sent, results, strict=True) if isinstance(result, str)}
 
 
 def png_bytes(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
+
+
+def jpeg_bytes(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=88, optimize=True)
+    return buffer.getvalue()
+
+
+def flatten(image: Image.Image) -> Image.Image:
+    """The image as RGB, upright, and white where it was transparent (plain conversion would make that black)."""
+    image = ImageOps.exif_transpose(image)  # phone photos store their rotation next to the pixels
+    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
+        layer = image.convert("RGBA")
+        return Image.alpha_composite(Image.new("RGBA", layer.size, "white"), layer).convert("RGB")
+    return image.convert("RGB")
 
 
 def downscale(image: Image.Image, max_px: int) -> Image.Image:
@@ -170,22 +236,32 @@ def resolve_path(source: str, suffixes: set[str]) -> Path:
     )
 
 
-async def load_image(source: str) -> Image.Image:
+async def _download(url: str) -> bytes:
+    data = bytearray()
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http, http.stream("GET", url) as response:
+        response.raise_for_status()
+        async for chunk in response.aiter_bytes():
+            data += chunk
+            if len(data) > MAX_DOWNLOAD_BYTES:  # checked while reading: the server may send without end
+                raise ToolError("The image is larger than 10 MB.")
+    return bytes(data)
+
+
+async def load_image(source: str) -> tuple[Image.Image, bool]:
+    """The image, and whether it is a photo (a JPEG)."""
     try:
         if source.startswith(("http://", "https://")):
-            async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
-                response = await http.get(source)
-                response.raise_for_status()
-            if len(response.content) > MAX_DOWNLOAD_BYTES:
-                raise ToolError("The image is larger than 10 MB.")
-            with Image.open(io.BytesIO(response.content)) as img:
-                return img.convert("RGB")
-        with Image.open(resolve_path(source, IMAGE_SUFFIXES)) as img:
-            return img.convert("RGB")
+            file: Any = io.BytesIO(await _download(source))
+        else:
+            file = resolve_path(source, IMAGE_SUFFIXES)
+        with Image.open(file) as img:
+            return flatten(img), img.format == "JPEG"
     except httpx.HTTPError as exc:
-        raise ToolError(f"Could not download '{source}': {exc}") from None
+        raise ToolError(f"Could not download '{source}': {exc or type(exc).__name__}") from None
     except UnidentifiedImageError:
         raise ToolError(f"'{source}' is not an image.") from None
+    except (OSError, Image.DecompressionBombError) as exc:  # cut off, damaged, or far too large to open
+        raise ToolError(f"'{source}' could not be read as an image: {exc}") from None
 
 
 def _box(region: list[float] | None) -> pdf.Box | None:
@@ -212,7 +288,8 @@ GRAPH_STYLE = (
     ' node [fontname="Helvetica", fontsize=16, penwidth=1.6];'
     ' edge [fontname="Helvetica", fontsize=14, penwidth=1.6, arrowsize=0.8];'
 )
-_FILE_ATTRIBUTES = re.compile(r"\b(image|shapefile|imagepath|fontpath|imagescale)\s*=", re.IGNORECASE)
+# also <IMG SRC="..."> in an HTML-like label
+_FILE_ATTRIBUTES = re.compile(r"\b(image|shapefile|imagepath|fontpath|imagescale)\s*=|<\s*img\b", re.IGNORECASE)
 
 
 def dot_command() -> str | None:
@@ -223,7 +300,7 @@ def dot_command() -> str | None:
 def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
     """Render DOT in the plugin's style. Returns the image and the node boxes as fractions of the image."""
     if _FILE_ATTRIBUTES.search(source):
-        raise ToolError("DOT attributes that read files (image, shapefile, ...) are not allowed.")
+        raise ToolError("DOT that reads files (image, shapefile, <IMG> in a label, ...) is not allowed.")
     brace = source.find("{")
     if brace < 0:
         raise ToolError("Not a DOT graph: '{' is missing.")
@@ -274,7 +351,7 @@ def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
 # --- tools ---------------------------------------------------------------------------
 
 
-@tool("Save an image for a card", DRAFT)
+@tool("Save an image for a card", DRAFT_WEB)
 async def stage_image(
     ctx: Ctx,
     source: Annotated[str, Field(description="Image or PDF on the user's computer (absolute path), or an image URL")],
@@ -297,6 +374,7 @@ async def stage_image(
     a = app(ctx)
     box = _box(region)
     labels: list[dict[str, Any]] = []
+    photo = False
     if source.lower().endswith(".pdf"):
         path = resolve_path(source, {".pdf"})
         if figure:
@@ -306,14 +384,18 @@ async def stage_image(
             raise ToolError("For a PDF, pass 'figure' (an id from pdf_figures) or 'page'.")
         image, labels = await asyncio.to_thread(pdf.crop, path, page, box or (0, 0, 1, 1))
     else:
-        image = await load_image(source)
+        image, photo = await load_image(source)
         if box:
             w, h = image.size
             image = image.crop((round(box[0] * w), round(box[1] * h), round(box[2] * w), round(box[3] * h)))
         else:
             image = trim(image)
-    staged = a.images.save(downscale(image, MAX_PX), name, labels)
+    staged = a.images.save(downscale(image, MAX_PX), name, labels, photo=photo)
     return [_saved(a, staged, staged.tag()), thumbnail(image)]
+
+
+def _consecutive(pages: list[int]) -> bool:
+    return pages[-1] - pages[0] == len(pages) - 1
 
 
 @tool("Find figures in a PDF", READ_ONLY)
@@ -327,8 +409,11 @@ async def pdf_figures(
 ) -> list[Any]:
     """List the figures (diagrams, photos, plots) on PDF pages with their ids, regions and captions."""
     pdf_path = resolve_path(path, {".pdf"})
-    selected, figures = await asyncio.to_thread(pdf.find_figures, pdf_path, pages)
-    where = f"page {pages}" if pages.strip().isdigit() else f"pages {pages}"
+    selected, figures, left_out = await asyncio.to_thread(pdf.find_figures, pdf_path, pages)
+    if left_out:
+        where = f"pages {selected[0]}-{selected[-1]}" if _consecutive(selected) else "the pages searched"
+    else:
+        where = f"page {pages}" if pages.strip().isdigit() else f"pages {pages}"
     if figures:
         count = "1 figure" if len(figures) == 1 else f"{len(figures)} figures"
         lines = [f"{count} on {where}. Pass the id to stage_image as 'figure':"]
@@ -337,6 +422,11 @@ async def pdf_figures(
             lines.append(f"{f.id}: region [{region}]" + (f', caption "{f.caption}"' if f.caption else ""))
     else:
         lines = [f"No figures found on {where}. Call again with show_page=true and cut out a region with stage_image."]
+    if left_out:
+        lines.append(
+            f"Only the first {pdf.MAX_PAGES} of the {len(selected) + left_out} pages asked for were searched. "
+            f"Call again for the pages after {selected[-1]}."
+        )
     out: list[Any] = ["\n".join(lines)]
     if show_page:
         image = await asyncio.to_thread(pdf.overview, pdf_path, selected[0], figures)
