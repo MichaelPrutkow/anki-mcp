@@ -13,8 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from mcp.server import MCPServer
-from mcp.server.apps import Apps, client_supports_apps
-from mcp.server.context import ServerRequestContext
 from mcp.server.elicitation import render_elicitation_schema
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
@@ -25,8 +23,6 @@ from mcp.types import (
     ElicitRequest,
     ElicitRequestFormParams,
     InputRequiredResult,
-    ListToolsResult,
-    PaginatedRequestParams,
     Tool,
     ToolAnnotations,
 )
@@ -41,9 +37,8 @@ if TYPE_CHECKING:
 
 INSTRUCTIONS = """\
 Tools for the user's own Anki collection. They run on the user's computer and can only open files there.
-New cards (follow the 'create-cards' skill): overview -> draft_add -> the user sees the cards (draft_review
-shows them in the chat, card by card) -> draft_edit until they approve -> draft_commit. Nothing reaches Anki
-before draft_commit. If the user said to add the cards without looking, skip the review.
+New cards (follow the 'create-cards' skill): overview -> draft_add -> show the returned cards to the user ->
+draft_edit until they approve -> draft_commit. Nothing reaches Anki before draft_commit.
 Existing cards: search_notes, update_notes (keeps the review history), organize_notes (tags, decks, suspending),
 stats for the cards the user struggles with. Every change to the collection returns a batch id that undo reverts.
 Card numbers: if the user says "Biology 37", search_notes '"deck:Biology" ">#37<"'. The server adds and keeps
@@ -91,12 +86,6 @@ class App:
     images: ImageStore
     numbering: Counters
     no_dialog: set[str] = field(default_factory=set)  # kinds of change the user said not to be asked about again
-    # A client says at the start that it shows the review view, but only a view that asks for its cards proves
-    # it: the drafts whose view was opened and has not asked yet, whether a view ever asked, and whether to
-    # stop opening views because the first one never came.
-    views_opened: set[str] = field(default_factory=set)
-    view_seen: bool = False
-    view_missing: bool = False
 
 
 Ctx = Context[App]
@@ -184,11 +173,6 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
         )
 
 
-def shows_view(ctx: Ctx) -> bool:
-    """Whether draft_review can open the review view for this client."""
-    return client_supports_apps(ctx) and not app(ctx).view_missing
-
-
 def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Replace every $ref with the definition it points to and drop $defs."""
     defs = schema.get("$defs", {})
@@ -206,22 +190,7 @@ def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     return resolve(schema)
 
 
-def app_only(tool: Tool) -> bool:
-    """A tool only the review view calls, never Claude."""
-    return ((tool.meta or {}).get("ui") or {}).get("visibility") == ["app"]
-
-
 class AnkiServer(MCPServer):
-    async def _handle_list_tools(
-        self, ctx: ServerRequestContext[App], params: PaginatedRequestParams | None
-    ) -> ListToolsResult:
-        # A client that shows MCP Apps keeps the view's own tools away from Claude. Any other client would hand
-        # them to Claude, so it does not get them. MCPServer has no public hook that knows who is asking.
-        result = await super()._handle_list_tools(ctx, params)
-        if client_supports_apps(ctx):
-            return result
-        return ListToolsResult(tools=[tool for tool in result.tools if not app_only(tool)])
-
     async def list_tools(self) -> list[Tool]:
         # The Claude desktop app passes only "properties" and "required" of a tool schema on to chats,
         # so a $ref into "$defs" would point nowhere there.
@@ -245,29 +214,17 @@ def _version() -> str:
             return tomllib.load(f)["project"]["version"]
 
 
-# Apps() tells clients that this server has a view for them (MCP Apps). The view and its tools are in review.py.
-mcp = AnkiServer("anki", version=_version(), instructions=INSTRUCTIONS, lifespan=lifespan, extensions=[Apps()])
-
-APP_ONLY = {"visibility": ["app"]}  # for 'ui': a tool for the view alone, which clients hide from Claude
+mcp = AnkiServer("anki", version=_version(), instructions=INSTRUCTIONS, lifespan=lifespan)
 
 
-def tool(
-    title: str, annotations: ToolAnnotations, ui: dict[str, Any] | None = None
-) -> Callable[[AnyFunction], AnyFunction]:
-    """Register a tool that returns plain text (or text and images). Its docstring is its description.
-
-    'ui' is the tool's part in MCP Apps: {"resourceUri": ...} for the tool that opens a view, APP_ONLY for
-    the tools that view calls.
-    """
+def tool(title: str, annotations: ToolAnnotations) -> Callable[[AnyFunction], AnyFunction]:
+    """Register a tool that returns plain text (or text and images). Its docstring is its description."""
 
     def register(function: AnyFunction) -> AnyFunction:
         # Python 3.13 takes the indentation out of docstrings, older ones leave it in: Claude gets the same either way.
         description = inspect.cleandoc(function.__doc__ or "")
-        meta: dict[str, Any] | None = {"ui": ui} if ui else None
-        if ui and "resourceUri" in ui:  # the same under the key older clients read
-            meta = {"ui": ui, "ui/resourceUri": ui["resourceUri"]}
-        return mcp.tool(
-            title=title, description=description, annotations=annotations, structured_output=False, meta=meta
-        )(function)
+        return mcp.tool(title=title, description=description, annotations=annotations, structured_output=False)(
+            function
+        )
 
     return register

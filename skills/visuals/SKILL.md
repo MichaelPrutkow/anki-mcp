@@ -15,15 +15,13 @@ If the exam shows it as a picture, the card shows a picture. A DFS order asked o
 - Anatomy, pathways and any labelled diagram: use image occlusion.
 - A figure from the lecture or a past exam: cut it out instead of describing it.
 
-Keep text cards for definitions, statements and reasons. A picture has to carry information, not decorate.
-
-You don't need to be asked: when the lecture or a past exam draws something your cards cover, make the picture card yourself. Too few pictures is the usual mistake, not too many. When you are unsure whether one is worth it, make it: the user sees every card before it reaches Anki and can drop it there. Not every card needs one; a few per lecture with figures is typical. These are guidelines, so use judgment.
+Keep text cards for definitions, statements and reasons. A picture has to carry information, not decorate. You don't need to be asked: if a past exam or the lecture centres on a diagram, make the picture card yourself. Not every card needs one, a few per lecture is typical. These are guidelines, so use judgment.
 
 Check the source first: if the slides or exam already contain the diagram you need, a crop (`pdf_figures` + `stage_image`) is enough. Don't write a script to redraw what exists.
 
 ## How images work
 
-Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the review (`draft_review`) the user sees the picture on its card. Where the cards are shown as text, they see the file name and can open the file in that folder.
+Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
 
 Look at every thumbnail. Redo the image if something is cut off, too small to read on a phone, or gives the answer away.
 

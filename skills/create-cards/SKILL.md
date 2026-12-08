@@ -1,6 +1,6 @@
 ---
 name: create-cards
-description: Writes Anki flashcards from study material (lecture notes, slides, PDFs, papers, past exams, YouTube videos or the conversation itself) and adds them to the user's Anki collection once the user approves them in the chat. Use whenever the user wants flashcards, Anki cards, cloze cards or a new deck, in any language (Karteikarten, Lernkarten). Contains the card-writing rules, the HTML, LaTeX and cloze formatting Anki needs, when a card gets a picture, and the draft, review, commit workflow.
+description: Writes Anki flashcards from study material (lecture notes, slides, PDFs, papers, past exams, YouTube videos or the conversation itself) and adds them to the user's Anki collection once the user approves them in the chat. Use whenever the user wants flashcards, Anki cards, cloze cards or a new deck, in any language (Karteikarten, Lernkarten). Contains the card-writing rules, the HTML, LaTeX and cloze formatting Anki needs, and the draft, approve, commit workflow.
 ---
 
 # Creating Anki cards
@@ -13,49 +13,35 @@ If `overview` and the other anki tools are not among your tools, call `get_devic
 
 1. **Read the source** and decide what is worth remembering (see below). Read a YouTube video with `youtube_transcript`.
 2. **Call `overview`** once per conversation. Use deck names and field names exactly as it lists them. If the target deck already has cards on the topic, check with `search_notes` so you do not write the same card in other words; `draft_add` flags only cards that read almost like an existing one.
-3. **Write the cards** by the rules below, then go through the checklist at the end. Rewrite or drop every card that fails. Then do the picture pass (see "Pictures: make some without being asked" below), so the cards that gain from a picture go into the draft with it. Cards with formulas: read `math.md` in this skill's folder first.
+3. **Write the cards** by the rules below, then go through the checklist at the end. Rewrite or drop every card that fails. Then do a picture pass (see "Pictures: look for them, don't spam them" below): make the pictures for the few cards that need one first, so those cards go into the draft with them. Cards with formulas: read `math.md` in this skill's folder first.
 4. **Call `draft_add`** with up to 50 cards; for more, call it again with the returned `draft_id`. It checks the cards against Anki and keeps them in a draft. Nothing reaches Anki yet.
-   - If `draft_review` is among your tools, pass `echo=false`: the user reads the cards in the review, so they need not come back to you as text.
    - Cards with LaTeX go in as `cards_text`, plain text that keeps every backslash as you type it.
    - Tags given to `draft_add` go on the cards of that call, and a new draft gives them to its later cards too.
    - If it reports errors, nothing was added. Fix them and send all cards again.
    - If it reports repairs, nothing is left to do: it put back backslashes that JSON swallowed and escaped a `<`.
    - If it reports formatting warnings or rule hints, fix the real ones with `draft_edit`. `replace` changes all cards at once.
-   - If it lists cards about something usually drawn, add the picture to each of them: a crop if the source has the figure, a drawing otherwise. Leave a card as text only when a picture would add nothing to it.
-5. **Let the user see the cards** once the draft is complete, pictures included.
-   - With `draft_review`: call it with the draft id. It opens the cards inside the chat, pictures included, and the user keeps, discards or asks for a change card by card. Do not repeat the cards yourself. Say at most one sentence, for example which parts of the source you left out on purpose or that you added pictures, then wait: what they decided arrives as their next message and starts with "Review of draft". If they say instead that nothing appeared, call `draft_review` again: it then returns the cards as text.
-   - Without it, or when it answers with the cards as text: show them in the chat yourself, every card with all its fields, word for word as the tool returned them, one block per card with its number. Do not summarize, shorten or paraphrase them; the user approves the exact text. Pictures appear as `[image: name.png]`: say once which folder they are in, so the user can open them. Then ask whether to add the cards or what to change.
-6. **Call `draft_commit`** only for cards the user has approved.
-   - After a review, the cards they kept are approved: `draft_commit` with the draft id adds exactly those and asks nothing more. Call it right after the review message. Discarded cards have already left the draft.
-   - After showing the cards as text, wait for their yes, and pass `cards` if they approved only some. Their client may ask them once more in a dialog; if they decline there, nothing was added: ask what to change and do not call it again on your own.
-   - Then report in one or two sentences how many cards went into which deck, and the batch id: `undo` with it removes them again. If the user studies on their phone, offer `sync`.
-7. **Apply the changes the user asked for** with `draft_edit`: the card number and only the fields that change, or `remove` for a rejected card. In a review message every line like `#4: ...` is one such change. Then show the changed cards again (`draft_review` shows the ones still open) and commit them as in step 6.
+   - If it lists cards about something usually drawn, add the picture for every one the lecture or exam shows as a drawing.
+5. **Show the cards** to the user in the chat: every card with all its fields, word for word as `draft_add` returned them, one block per card with its number. Do not summarize, shorten or paraphrase them; the user approves the exact text. Pictures appear as `[image: name.png]`: say once which folder they are in, so the user can open them. If you left out parts of the source on purpose, say which in one sentence. Then ask whether to add the cards or what to change.
+6. **Apply the user's changes** with `draft_edit`: the card number and only the fields that change, or `remove` for a rejected card. Show the changed cards again.
+7. **Call `draft_commit`** only after the user has said yes. Pass `cards` if they approved only some. Their client may ask them once more in a dialog; if they decline there, nothing was added: ask what to change and do not call it again on your own. Then report in one or two sentences how many cards went into which deck, and the batch id: `undo` with it removes them again. If the user studies on their phone, offer `sync`.
 
-**When the user says to add the cards without seeing them** ("commit them directly", "einfach direkt committen"), that is their approval for this request: call `draft_add` with `echo=false`, so the cards do not come back as text, fix every error and every real warning it reports, then call `draft_commit` right away with `confirm=false`, so no dialog asks them again. Skip the review and report as in step 6. Mention anything you could not fix. Without such words, always let the user see the cards first and leave `confirm` at its default.
-
-**In a run nobody watches** (a scheduled task), never open the review: nobody would answer it. If the prompt says to add the cards, commit them directly as above. If it does not, stop after `draft_add` and report the draft id, so the user can review the draft in their next chat.
+**When the user says to add the cards without seeing them** ("commit them directly", "einfach direkt committen"), that is their approval for this request: call `draft_add` with `echo=false`, so the cards do not come back as text, fix every error and every real warning it reports, then call `draft_commit` right away with `confirm=false`, so no dialog asks them again. Skip steps 5 and 6 and report as in step 7. Mention anything you could not fix. Without such words, always show the cards first and leave `confirm` at its default.
 
 Drafts are kept on the user's computer for 14 days. `draft_show` without an id lists them, so a draft can be continued in a later chat.
 
-## Pictures: make some without being asked
+## Pictures: look for them, don't spam them
 
-The usual mistake is a deck with no pictures at all, not one with too many. Do not wait for the user to ask: after writing the cards, do a picture pass, and when the source has figures or the topic is one that gets drawn, expect that pass to end with a few picture cards.
+Do not wait for the user to ask for pictures. After writing the cards, go through the source once more and look for the few places where a picture is the better card. A picture earns its place when:
 
-1. If the source is a PDF, call `pdf_figures` on the pages your cards come from. It is cheap, and it lists what the lecturer chose to draw.
-2. Go through those figures and your cards. A picture earns its place when:
-   - the exam asks about a specific diagram, or past exams show one (a graph traversal, an automaton, a labelled anatomy figure, a circuit, a plot),
-   - the topic can't really be understood without seeing it (a geometric meaning, a data structure mid-operation, a pathway),
-   - the lecture figure is the thing to remember and describing it in words would be worse,
-   - a card you wrote describes in words what a figure shows (a graph as an edge list, the parts of a diagram, the shape of a curve).
-3. Make those pictures: a picture on the text card you already wrote, a new card that asks about the figure, or an image occlusion card for a labelled diagram. Read the `visuals` skill first.
+- the exam asks about a specific diagram, or past exams show one (a graph traversal, an automaton, a labelled anatomy figure, a circuit, a plot),
+- the topic can't really be understood without seeing it (a geometric meaning, a data structure mid-operation, a pathway),
+- the lecture figure is the thing to remember and describing it in words would be worse.
 
-When you are unsure whether a picture is worth it, try it. Make the two or three most promising ones anyway: the user sees every card before it reaches Anki and drops a picture card in a second, but they cannot keep one you never made. If a source full of figures left you with no picture card, go through its figures once more.
-
-Quality still decides. Most cards stay text, and a source without figures on a topic nobody draws needs no picture. Leave out decoration, a picture that only repeats the text beside it, and a figure too crowded to read on a phone. A good picture card is worth more than another text card; a pointless one is worth less.
+Most cards stay text, and a lecture usually needs only a few picture cards. Don't add one just to decorate or to fill a quota. But when the exam would show it as a picture, or the picture clearly makes the card better, go for it; a good picture card is worth more than another text card.
 
 The right picture often already exists in the slides or a past exam. Then cut it out with `pdf_figures` and `stage_image` instead of drawing your own. That's cheaper and usually better, and it matches what the user will see in the exam. Draw it yourself (Graphviz, matplotlib) when nothing usable exists or you need a front and back version. These are guidelines, not hard rules: use your judgment, and an exception is fine when it serves the card.
 
-If you added pictures on your own, say so in one sentence when the user gets to see the cards, so they can drop any they don't want.
+If you added pictures on your own, mention it in one sentence when you show the cards, so the user can drop any they don't want. Read the `visuals` skill before making one. A PDF with figures is a hint to call `pdf_figures` on its pages.
 
 ## What deserves a card
 

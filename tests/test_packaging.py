@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from anki_mcp import collection, drafts, images, review, stats, youtube  # noqa: F401  importing registers the tools
-from anki_mcp.server import app_only, mcp
+from anki_mcp import collection, drafts, images, stats, youtube  # noqa: F401  importing registers the tools
+from anki_mcp.server import mcp
 
 ROOT = Path(__file__).parents[1]
 EXPORT = ["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt", "--quiet"]
@@ -20,10 +20,8 @@ def test_requirements_match_the_lockfile() -> None:
 
 
 def test_the_evals_mock_the_tools_the_server_has() -> None:
-    # `claude plugin eval` shows Claude the tools listed in _tools.json, so it has to be the server's own list:
-    # the one for a client without the review view, as the evals have none.
-    listed_tools = [tool for tool in asyncio.run(mcp.list_tools()) if not app_only(tool)]
-    tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in listed_tools]
+    # `claude plugin eval` shows Claude the tools listed in _tools.json, so it has to be the server's own list.
+    tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in asyncio.run(mcp.list_tools())]
     live = json.dumps({"tools": tools}, indent=1, ensure_ascii=False) + "\n"
     listed = ROOT / "evals" / "mocks" / "anki" / "_tools.json"
     update = "UPDATE_TOOLS=1 uv run pytest tests/test_packaging.py"

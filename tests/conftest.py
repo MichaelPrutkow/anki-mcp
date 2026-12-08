@@ -5,7 +5,7 @@ import pytest
 from fake_anki import FakeAnki
 from mcp.client import Client
 
-from anki_mcp import collection, drafts, images, review, stats, youtube  # noqa: F401  importing registers the tools
+from anki_mcp import collection, drafts, images, stats, youtube  # noqa: F401  importing registers the tools
 from anki_mcp.server import mcp
 
 

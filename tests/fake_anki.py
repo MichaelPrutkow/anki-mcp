@@ -225,9 +225,6 @@ class FakeAnki:
     def getMediaFilesNames(self, pattern: str = "*") -> list[str]:
         return list(self.media)
 
-    def retrieveMediaFile(self, filename: str) -> str | bool:
-        return base64.b64encode(self.media[filename]).decode() if filename in self.media else False
-
     def findCards(self, query: str) -> list[int]:
         if "prop:lapses>=3" in query:
             return list(self.weak_cards)

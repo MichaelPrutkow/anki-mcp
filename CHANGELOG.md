@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5.2 (2026-12-08)
+
+Taken back
+
+- `draft_review` and the review view inside the chat (3.5.0 and 3.5.1) are gone again. The Claude desktop
+  app opens no view for the server of a plugin, so there was nothing to see there. This version works like
+  3.4.0: Claude shows the cards as text, and `draft_commit` asks before it adds them. The view is kept on
+  the `draft-review-view` branch until the app shows it.
+- The picture pass that 3.5.0 added to the skills went with it.
+
 ## 3.5.1 (2026-12-08)
 
 Fixed

@@ -721,15 +721,7 @@ async def test_tools_say_honestly_what_they_change(client: Client) -> None:
     # Clients run read-only tools without asking and several at once, so only tools that write nothing may say so.
     tools = {tool.name: tool.annotations for tool in (await client.list_tools()).tools}
     read_only = {name for name, annotations in tools.items() if annotations.read_only_hint}
-    assert read_only == {
-        "overview",
-        "search_notes",
-        "stats",
-        "draft_show",
-        "draft_review",  # opens the review view; what the user decides there is written by review_submit
-        "pdf_figures",
-        "youtube_transcript",
-    }
+    assert read_only == {"overview", "search_notes", "stats", "draft_show", "pdf_figures", "youtube_transcript"}
     assert not any(tools[name].destructive_hint for name in ("draft_add", "draft_edit", "stage_image", "export_notes"))
     assert tools["stage_image"].open_world_hint and not tools["render_graph"].open_world_hint
 
