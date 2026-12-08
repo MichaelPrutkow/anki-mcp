@@ -112,7 +112,8 @@ loads nothing from the internet. It gets the cards and pictures through three to
 in the draft: `draft_commit` then adds the cards you kept without asking again.
 
 The Claude desktop app does not show the views of a plugin yet (December 2026), although it says it does.
-If nothing appears, tell Claude: `draft_review` then returns the cards as text, for the rest of the session.
+If nothing appears, tell Claude and it shows the cards as text. A server entered directly, as under
+[Other MCP clients](#other-mcp-clients), does get the view in a Code session of the app.
 
 ## Other MCP clients
 

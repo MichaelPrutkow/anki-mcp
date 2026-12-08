@@ -122,6 +122,7 @@ kbd {
 </style>
 </head>
 <body>
+<p id="status" class="info" role="status">Opening the review…</p>
 <div id="root" tabindex="-1" hidden>
   <div class="bar">
     <div class="what">
@@ -215,7 +216,7 @@ kbd {
 
   const fromHost = {
     'ui/notifications/tool-result': (result) => openReview(result),
-    'ui/notifications/tool-cancelled': () => closeReview(),
+    'ui/notifications/tool-cancelled': () => closeReview('The review was cancelled.'),
     'ui/notifications/host-context-changed': (context) => applyContext(context),
   };
 
@@ -392,6 +393,7 @@ kbd {
   let editing = false;
   let locked = false;    // between a choice and the next card, and while Finish is under way
   let problem = '';      // why the cards could not be loaded
+  let status = 'Opening the review…';  // what the view waits for, shown until it has cards
 
   function focusView() {
     try { root.focus({preventScroll: true}); } catch (error) { /* not focusable yet */ }
@@ -474,6 +476,8 @@ kbd {
     const reviewing = view === 'review';
     const over = view === 'done' || view === 'sent';
     root.hidden = view === 'wait';
+    $('status').textContent = status;  // the view is never empty: it says what it waits for
+    $('status').hidden = view !== 'wait';
     $('start').hidden = view !== 'start';
     $('track').hidden = !reviewing && !over;
     $('main').hidden = !reviewing;
@@ -605,7 +609,9 @@ kbd {
   /** The result of draft_review arrived: which draft and which cards. Their content is fetched here. */
   async function openReview(result) {
     const sent = result.structuredContent;
-    if (result.isError || !sent || !sent.draft_id) return closeReview();
+    if (result.isError || !sent || !sent.draft_id) {
+      return closeReview('Claude shows these cards as text in the chat.');
+    }
     draft.id = sent.draft_id;
     $('title').textContent = sent.title || 'Draft';
     $('deck').textContent = sent.deck || '';
@@ -616,7 +622,9 @@ kbd {
     at = 0;
     editing = locked = false;
     problem = '';
-    view = 'closed';  // what it stays if none of the cards is left in the draft
+    view = 'wait';
+    status = 'Loading the cards…';
+    show();
     try {
       if ((sent.cards || []).length) {
         const loaded = await callTool('review_cards', {draft_id: draft.id, cards: sent.cards});
@@ -628,12 +636,13 @@ kbd {
     for (const card of cards) {
       if (card.note) stash[card.n] = card.note;  // asked for in an earlier review and not done yet
     }
-    if (cards.length) view = 'start';
+    view = cards.length ? 'start' : 'closed';  // closed: none of the cards is left in the draft
     show();
   }
 
-  function closeReview() {
+  function closeReview(why) {
     view = 'wait';
+    status = why;
     show();
   }
 

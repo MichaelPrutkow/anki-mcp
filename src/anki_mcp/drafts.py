@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
 
+from mcp.server.apps import client_supports_apps
 from mcp.server.mcpserver import Image as McpImage
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
@@ -25,7 +26,7 @@ from anki_mcp.anki import AnkiError, NoteType, canonical_deck, deck_query, simil
 from anki_mcp.files import locked, write_atomic
 from anki_mcp.images import downscale, local_images, png_bytes, replace_images, upload_images
 from anki_mcp.occlusion import Mask, build_field, draw_masks, find_label, parse_field
-from anki_mcp.server import ADDS, BATCH_PREFIX, CREATED_TAG, DRAFT, READ_ONLY, App, Ctx, app, shows_view, tool
+from anki_mcp.server import ADDS, BATCH_PREFIX, CREATED_TAG, DRAFT, READ_ONLY, App, Ctx, app, tool
 from anki_mcp.server import confirm as ask  # draft_commit has a parameter called confirm
 from anki_mcp.stats import content_flags
 from anki_mcp.text import cloze_ords, comparable, line_breaks_to_html, lint, readable, repair, strip_html, truncate
@@ -615,7 +616,7 @@ ECHO = (
 
 def _next_step(ctx: Ctx, echo: bool) -> str:
     """What to do with new cards: a client with the review view shows them there, any other as text."""
-    if shows_view(ctx):
+    if client_supports_apps(ctx):
         return REVIEW_STEP
     return NEXT_STEP if echo else QUIET_STEP
 

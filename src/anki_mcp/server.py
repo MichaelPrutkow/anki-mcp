@@ -91,12 +91,6 @@ class App:
     images: ImageStore
     numbering: Counters
     no_dialog: set[str] = field(default_factory=set)  # kinds of change the user said not to be asked about again
-    # A client says at the start that it shows the review view, but only a view that asks for its cards proves
-    # it: the drafts whose view was opened and has not asked yet, whether a view ever asked, and whether to
-    # stop opening views because the first one never came.
-    views_opened: set[str] = field(default_factory=set)
-    view_seen: bool = False
-    view_missing: bool = False
 
 
 Ctx = Context[App]
@@ -182,11 +176,6 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
             images=images,
             numbering=Counters(data_dir / "numbering.json"),
         )
-
-
-def shows_view(ctx: Ctx) -> bool:
-    """Whether draft_review can open the review view for this client."""
-    return client_supports_apps(ctx) and not app(ctx).view_missing
 
 
 def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:

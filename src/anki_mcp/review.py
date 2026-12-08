@@ -27,7 +27,7 @@ from anki_mcp.drafts import NEXT_STEP, DraftCard, chosen, shown_text
 from anki_mcp.images import ImageStore, downscale, flatten, jpeg_bytes, local_images, png_bytes
 from anki_mcp.occlusion import draw_masks, parse_field
 from anki_mcp.safe_html import sanitize
-from anki_mcp.server import APP_ONLY, DRAFT, READ_ONLY, App, Ctx, app, mcp, shows_view, tool
+from anki_mcp.server import APP_ONLY, DRAFT, READ_ONLY, App, Ctx, app, mcp, tool
 from anki_mcp.text import strip_html
 
 VIEW = "ui://anki-mcp/review.html"
@@ -154,24 +154,18 @@ async def draft_review(
     draft = a.drafts.load(draft_id)
     # Without numbers: what is still open, which after a review are the cards the user wanted changed.
     shown = [card for card in chosen(draft, cards) if cards is not None or not card.approved]
-    # A view asks for its cards as soon as it is there, so a draft asked for again without that has no view.
-    unopened = draft.id in a.views_opened
-    if unopened and not a.view_seen:
-        a.view_missing = True  # and no view ever asked on this connection: it shows none
-    if unopened or not shows_view(ctx):
-        missing = unopened or a.view_missing
-        why = "The review view did not open in this client" if missing else "This client cannot show the review view"
-        text = f"{why}, so here are the cards as text.\n\n" + await shown_text(a, draft, shown) + "\n\n" + NEXT_STEP
+    if not client_supports_apps(ctx):
+        text = "This client cannot show the review view, so here are the cards as text.\n\n"
+        text += await shown_text(a, draft, shown) + "\n\n" + NEXT_STEP
         return CallToolResult(content=[TextContent(type="text", text=text)])
     if shown:
-        a.views_opened.add(draft.id)
         text = (
             f"Draft {draft.name}: {_cards(len(shown))} open for review in the chat. The user decides there card "
             f"by card, and the result comes back as their next message ('Review of draft {draft.id} ...'). Do "
             "not repeat the cards and say at most one short sentence now. After that message: "
             f'draft_commit("{draft.id}") adds the cards they kept (no dialog), discarded cards are already '
             "removed, and each change they asked for is a draft_edit, followed by draft_review for the changed "
-            "cards. If they say that nothing appeared, call draft_review again: it then returns the cards as text."
+            "cards. If they say that nothing appeared, show them the cards with draft_show instead, also later on."
         )
     else:
         text = f'Draft {draft.name}: the user kept every card already. draft_commit("{draft.id}") adds them.'
@@ -184,7 +178,6 @@ def _view_only(ctx: Ctx) -> None:
     """The view's tools decide for the user, so only a client that keeps them away from Claude may call them."""
     if not client_supports_apps(ctx):
         raise ToolError("Only the review view can call this tool.")
-    app(ctx).view_seen = True  # a view is calling: this client does show it
 
 
 @tool("Cards for the review view", READ_ONLY, ui=APP_ONLY)
@@ -192,7 +185,6 @@ async def review_cards(ctx: Ctx, draft_id: str, cards: list[int]) -> CallToolRes
     """For the review view: these cards of a draft, as far as they still exist, as HTML that is safe to show."""
     _view_only(ctx)
     a = app(ctx)
-    a.views_opened.discard(draft_id)
     try:
         draft = a.drafts.load(draft_id)
     except ToolError:  # committed or deleted since the view was opened
