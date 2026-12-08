@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+New
+
+- `draft_review` shows a draft inside the chat, in clients with MCP Apps such as the Claude desktop app.
+  You go through the cards one by one, with their pictures, rendered formulas and the answers of cloze cards filled in: keep,
+  discard, or type what Claude should change. Arrow keys work, `Keep all` takes the rest at once, and
+  `Finish` hands the result to Claude. The cards and pictures go from the server straight to the view, not
+  through Claude. Other clients get the cards as text, as before.
+- `draft_commit` after a review adds the cards you kept and does not ask again in a dialog. Cards you
+  wanted changed stay in the draft with your note until Claude has edited them.
+- The review is optional: "commit directly" still adds the cards without showing them, and a scheduled run
+  never opens it.
+- Claude makes pictures more often without being asked. The skills now have a picture pass that looks at
+  the figures of the source, and they say to try a picture when in doubt, since you can drop it in the
+  review.
+
 ## 3.4.0 (2026-12-06)
 
 Safety

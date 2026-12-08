@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Anki MCP, last updated 6 December 2026*
+*Anki MCP, last updated 8 December 2026*
 
 Anki MCP is a Claude plugin and MCP server that runs on your own computer. It has no account, no
 analytics and no telemetry. It sends nothing to me or to anyone else for tracking.
@@ -49,6 +49,10 @@ The plugin connects to the internet only in these cases:
 What the tools return, for example your cards, your review statistics or text from a PDF, becomes part
 of your conversation with Claude. Anthropic handles that conversation under its own
 [privacy policy](https://www.anthropic.com/legal/privacy).
+
+When you review a draft inside the chat, the page that shows the cards comes with the plugin. It loads
+nothing from the internet and gets the cards and their pictures from the server on your computer. Claude
+receives what you decided there: which cards you kept or discarded, and the changes you typed.
 
 ## Contact
 

@@ -64,7 +64,7 @@ Some users have numbers on their cards. "Biology 37" is the note `"deck:Biology"
 | FLAGGED | the user marked it while studying | the strongest signal; read the card carefully |
 | none of the above | the material is hard | leave it and say so |
 
-4. Propose the fixes in the chat, note by note: what is wrong and the new text. New cards from splits, examples and prerequisites go into one draft with `draft_add`, written by the rules of the `create-cards` skill.
+4. Propose the fixes in the chat, note by note: what is wrong and the new text. New cards from splits, examples and prerequisites go into one draft with `draft_add`, written by the rules of the `create-cards` skill and shown to the user as its workflow says (`draft_review` where it exists).
 5. Change nothing until the user approves. Then apply the approved rewrites with `update_notes`, add the approved new cards with `draft_commit`, and report the batch ids.
 
 ## Changing cards

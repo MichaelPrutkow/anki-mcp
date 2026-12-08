@@ -28,8 +28,10 @@ name, even with pictures where it makes sense!
 - **Pictures:** Graphviz graphs, trees and automata, figures cropped from PDFs, plots, image occlusion.
 - **Card rules:** one fact per card, no yes/no questions, lists as clozes, no
   [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing).
-- **Approval:** cards are shown before they are added. Clients with dialogs, such as Claude Code, also ask
-  directly. "Commit directly" skips this, for example in scheduled runs.
+- **Approval:** cards are shown before they are added. In the Claude desktop app you go through them
+  inside the chat, card by card with their pictures and formulas: keep, discard, or type what to change. Other clients
+  show them as text, and those with dialogs, such as Claude Code in a terminal, also ask directly.
+  "Commit directly" skips this, for example in scheduled runs.
 - **Weak cards:** finds cards that keep failing and rewrites them. Review history is kept.
 - **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. Subagents go through every past
   exam, exercise sheet and lecture, rank the topics by how often the exams ask them, then write, illustrate
@@ -91,7 +93,7 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 
 | Tool | |
 | --- | --- |
-| `overview`, `search_notes`, `stats`, `draft_show` | read decks, notes, review stats, drafts |
+| `overview`, `search_notes`, `stats`, `draft_show`, `draft_review` | read decks, notes, review stats, drafts; open a draft for review in the chat |
 | `pdf_figures`, `youtube_transcript` | find figures in a PDF, read a video's transcript or outline |
 | `draft_add`, `draft_add_occlusion`, `draft_edit` | build a draft |
 | `stage_image`, `render_graph` | pictures |
@@ -102,6 +104,12 @@ Only the tools in the last row change the collection. The two rows at the top ch
 ones in between write drafts, pictures and exports to your disk, so your client may ask before it runs
 them. Notes the plugin did not create are never deleted, and are changed only on request or after
 approval. The only files it opens are images, PDFs and its own Markdown exports.
+
+`draft_review` needs a client with [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview);
+elsewhere it returns the cards as text. The view it opens is one HTML page that comes with the plugin and
+loads nothing from the internet. It gets the cards and pictures through three tools Claude does not see
+(`review_cards`, `review_image`, `review_submit`), so showing them costs no tokens, and it stores what you decide
+in the draft: `draft_commit` then adds the cards you kept without asking again.
 
 ## Other MCP clients
 
@@ -166,6 +174,7 @@ described in [CONTRIBUTING.md](CONTRIBUTING.md), changes in [CHANGELOG.md](CHANG
 [AnkiConnect](https://git.sr.ht/~foosoft/anki-connect),
 [youtube-transcript-api](https://github.com/jdepoix/youtube-transcript-api),
 [pdfplumber](https://github.com/jsvine/pdfplumber), [Pillow](https://python-pillow.org),
-[Graphviz](https://graphviz.org), [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
+[Graphviz](https://graphviz.org), [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk),
+[Temml](https://temml.org).
 
 MIT, by [Michael Prutkow](https://prutkow.com).

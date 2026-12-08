@@ -31,6 +31,49 @@ Annotations decide how clients treat a tool: one marked read-only runs without a
 once. Only a tool that writes nothing, not even a draft or a picture, may say so
 (`test_tools_say_honestly_what_they_change`).
 
+## Review view
+
+`src/anki_mcp/review.html` is the page `draft_review` opens in the chat, with its CSS and JavaScript
+inline. A view can load no file, so `review.py` puts `review_math.html` into it and serves both as one
+page (`tests/test_review.py` checks that this page refers to nothing outside itself).
+`tests/review_host.html` plays the client, so the view can be tried in a browser without Claude and
+without Anki:
+
+```bash
+python3 -m http.server 8791 --bind 127.0.0.1   # then open http://127.0.0.1:8791/tests/review_host.html?n=64
+```
+
+`?theme=dark` reports a dark client, `?sandbox=claude` loads the view with the sandbox flags of the Claude
+app, `?math=off` leaves out `review_math.html`, and `?fail=cards`, `image`, `submit` or `message` lets
+that step fail. `window.host` on that page holds what the view sent.
+
+Card fields are made safe twice: `safe_html.py` rewrites them from a list of allowed tags before they
+leave the server, and the view builds its DOM from a second list. The tools only the view calls
+(`review_cards`, `review_image`, `review_submit`) are hidden from clients without MCP Apps and are not in
+`_tools.json`.
+
+`review_math.html` is [Temml](https://temml.org), which turns the LaTeX of a formula into MathML, as
+published on npm: its stylesheet with the font written into it, the library, and the extension for `\ce`.
+Formulas Temml cannot read stay LaTeX in the view. To update it, unpack the new package with
+`cd /tmp && npm pack temml && tar -xzf temml-*.tgz` and run this in the repository:
+
+```python
+import base64, json, re
+from pathlib import Path
+
+package, target = Path("/tmp/package"), Path("src/anki_mcp/review_math.html")
+read = lambda name: (package / name).read_text(encoding="utf-8").strip()
+font = base64.b64encode((package / "dist/Temml.woff2").read_bytes()).decode()
+css = read("dist/Temml-Local.css").replace("url('Temml.woff2')", f"url('data:font/woff2;base64,{font}')")
+comment = target.read_text(encoding="utf-8").split("-->")[0]  # says what the file is, with Temml's license
+comment = re.sub(r"Temml [\d.]+", "Temml " + json.loads(read("package.json"))["version"], comment, count=1)
+scripts = (f"<script>\n{read(name)}\n</script>\n" for name in ("dist/temml.min.js", "contrib/mhchem/mhchem.min.js"))
+target.write_text(f"{comment}-->\n<style>\n{css}\n</style>\n{''.join(scripts)}", encoding="utf-8")
+```
+
+Then look at the formulas in `tests/review_host.html`, and check that the file stays below 256 KiB
+(a test does).
+
 ## Dependencies
 
 After changing dependencies, regenerate `requirements.txt`. The launcher installs from it when uv

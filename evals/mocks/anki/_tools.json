@@ -750,7 +750,7 @@
      },
      "echo": {
       "default": true,
-      "description": "false: reply with card numbers, repairs and warnings only, not the cards. For when the user said to add the cards without seeing them, or when nobody reads them",
+      "description": "false: reply with card numbers, repairs and warnings only, not the cards. For when draft_review will show them, when the user said to add the cards without seeing them, or when nobody reads them",
       "title": "Echo",
       "type": "boolean"
      }
@@ -1210,12 +1210,12 @@
        }
       ],
       "default": null,
-      "description": "Only these card numbers. Without it: all cards",
+      "description": "Only these card numbers. Without it: all cards, or after a review (draft_review) the cards the user kept there",
       "title": "Cards"
      },
      "confirm": {
       "default": true,
-      "description": "false only when the user said to add the cards without asking, e.g. 'commit them directly'. Otherwise their client asks them once more in a dialog",
+      "description": "false only when the user said to add the cards without asking, e.g. 'commit them directly'. Otherwise their client asks them once more in a dialog, except for cards they kept in the review",
       "title": "Confirm",
       "type": "boolean"
      }
@@ -1231,6 +1231,53 @@
     "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
+   }
+  },
+  {
+   "name": "draft_review",
+   "title": "Review a draft in the chat",
+   "description": "Show the cards of a draft to the user inside the chat, one at a time, to keep, discard or ask for a change.\n\nCall it when the draft is complete, instead of repeating the cards as text. What the user decided comes\nback as their next message. Skip it when they asked for the cards to be added without seeing them, or when\nnobody is there to look. A client that cannot show the view gets the cards as text.",
+   "inputSchema": {
+    "properties": {
+     "draft_id": {
+      "title": "Draft Id",
+      "type": "string"
+     },
+     "cards": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Only these card numbers. Without it: every card the user has not kept yet",
+      "title": "Cards"
+     }
+    },
+    "required": [
+     "draft_id"
+    ],
+    "title": "draft_reviewArguments",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "_meta": {
+    "ui": {
+     "resourceUri": "ui://anki-mcp/review.html"
+    },
+    "ui/resourceUri": "ui://anki-mcp/review.html"
    }
   },
   {

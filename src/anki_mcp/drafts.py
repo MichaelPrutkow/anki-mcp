@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
 
+from mcp.server.apps import client_supports_apps
 from mcp.server.mcpserver import Image as McpImage
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
@@ -52,6 +53,9 @@ class DraftCard(BaseModel):
     tags: list[str] = []  # every tag the note gets, apart from the plugin's own
     allow_duplicate: bool = False
     error: str | None = None  # why the last draft_commit of this card failed
+    # What the user decided in the review view (review.py). Changing the card with draft_edit clears both.
+    approved: bool = False
+    note: str | None = None  # the change they asked for
 
 
 class Draft(BaseModel):
@@ -63,6 +67,11 @@ class Draft(BaseModel):
     updated: datetime
     next_n: int = 1
     cards: list[DraftCard] = []
+
+    @property
+    def name(self) -> str:
+        """What a message calls the draft: its id, with its title if it has one."""
+        return f'{self.id} "{self.title}"' if self.title else self.id
 
 
 def _now() -> datetime:
@@ -479,8 +488,7 @@ def _mask_preview(image: str, masks: list[Mask]) -> str:
 
 
 def _header(draft: Draft) -> str:
-    title = f' "{draft.title}"' if draft.title else ""
-    return f"Draft {draft.id}{title}, deck {draft.deck}"
+    return f"Draft {draft.name}, deck {draft.deck}"
 
 
 def _card_text(card: DraftCard, nt: NoteType | None, deck: str, common: set[str]) -> str:
@@ -498,6 +506,8 @@ def _card_text(card: DraftCard, nt: NoteType | None, deck: str, common: set[str]
             head += f", masks drawn in previews/{_mask_preview(images[0], masks)}"
     if card.deck != deck:
         head += f", deck {card.deck}"
+    if card.approved:
+        head += ", kept by the user in the review"
 
     lines = [head]
     for name, value in fields.items():
@@ -508,6 +518,8 @@ def _card_text(card: DraftCard, nt: NoteType | None, deck: str, common: set[str]
     own = [tag for tag in card.tags if tag not in common]
     if own:
         lines.append("Tags: " + " ".join(own))
+    if card.note:
+        lines.append(f"Change the user asked for in the review: {card.note}")
     if card.error:
         lines.append(f"Last draft_commit failed: {card.error}")
     return "\n".join(lines)
@@ -524,6 +536,20 @@ async def _cards_text(a: App, draft: Draft, cards: list[DraftCard]) -> list[str]
     if any(local_images(v) for card in cards for v in card.fields.values()):
         blocks.append(f"The images are in {a.images.folder}.")
     return blocks
+
+
+def chosen(draft: Draft, cards: list[int] | None) -> list[DraftCard]:
+    """The cards with these numbers, or all of them."""
+    missing = sorted(set(cards or []) - {card.n for card in draft.cards})
+    if missing:
+        raise ToolError(f"Draft {draft.id} has no card {_numbers(missing)}. It has {_numbers(draft.cards)}.")
+    return [card for card in draft.cards if cards is None or card.n in cards]
+
+
+async def shown_text(a: App, draft: Draft, cards: list[DraftCard]) -> str:
+    """What draft_show says: the draft in one line, then these cards as text."""
+    header = f"{_header(draft)}: {_count(len(draft.cards), 'card')}, none of them is in Anki yet."
+    return "\n\n".join([header, *await _cards_text(a, draft, cards)])
 
 
 def _numbers(cards: list[DraftCard] | list[int]) -> str:
@@ -573,14 +599,26 @@ def _added(draft: Draft, cards: list[DraftCard], new_decks: dict[str, str | None
 
 
 NEXT_STEP = "Show the cards to the user. Apply their changes with draft_edit; when they approve, call draft_commit."
+REVIEW_STEP = (
+    "When the draft is complete, call draft_review: it shows the cards to the user in the chat, do not repeat them "
+    "yourself. If they asked for the cards to be added without seeing them, call draft_commit right away instead. "
+    "In a run nobody watches (a scheduled task) without such words, leave the draft and report its id."
+)
 QUIET_STEP = (
     "The cards are not shown (echo=false); draft_show shows them. Call draft_commit once the user has approved them, "
     "or right away if they asked for the cards to be added without seeing them."
 )
 ECHO = (
-    "false: reply with card numbers, repairs and warnings only, not the cards. For when the user said to add the "
-    "cards without seeing them, or when nobody reads them"
+    "false: reply with card numbers, repairs and warnings only, not the cards. For when draft_review will show "
+    "them, when the user said to add the cards without seeing them, or when nobody reads them"
 )
+
+
+def _next_step(ctx: Ctx, echo: bool) -> str:
+    """What to do with new cards: a client with the review view shows them there, any other as text."""
+    if client_supports_apps(ctx):
+        return REVIEW_STEP
+    return NEXT_STEP if echo else QUIET_STEP
 
 
 @tool("Add cards to a draft", DRAFT)
@@ -672,12 +710,12 @@ async def draft_add(
     hints = _picture_hints(new)
     if hints:
         lines.append(
-            "Cards about something usually drawn, without a picture: " + ", ".join(hints) + ". If the exam shows it "
-            "as a drawing, add one before showing the cards (visuals skill: render_graph, pdf_figures, occlusion)."
+            "Cards about something usually drawn, without a picture: " + ", ".join(hints) + ". Add one before the "
+            "user sees the cards (visuals skill: render_graph, pdf_figures, occlusion), unless it would add nothing."
         )
     if not echo:
-        return "\n".join([*lines, QUIET_STEP])
-    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, new), NEXT_STEP])
+        return "\n".join([*lines, _next_step(ctx, echo)])
+    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, new), _next_step(ctx, echo)])
 
 
 class MaskIn(BaseModel):
@@ -789,7 +827,8 @@ async def draft_add_occlusion(
     with Image.open(staged.path) as img:
         preview = draw_masks(img.convert("RGB"), resolved)
     a.images.save_preview(preview, _mask_preview(staged.name, resolved))
-    blocks = ["\n".join(_added(draft, [card], new_decks)), *await _cards_text(a, draft, [card]), NEXT_STEP]
+    blocks = ["\n".join(_added(draft, [card], new_decks)), *await _cards_text(a, draft, [card])]
+    blocks.append(_next_step(ctx, echo=True))
     text = "\n\n".join(blocks)
     return [text, McpImage(data=png_bytes(downscale(preview, 800)), format="png")]
 
@@ -910,7 +949,7 @@ async def draft_edit(
 
         changed = [work[n] for n in sorted(touched)]
         for card in changed:
-            card.error = None
+            card.error, card.approved, card.note = None, False, None
         repaired = _repair(changed, only=[sent.get(card.n, set()) for card in changed])
         others = [card for card in draft.cards if card.n not in touched | removed]
         errors, new_decks, _ = await _check(a, [(f"#{card.n}", card) for card in changed], others)
@@ -957,12 +996,7 @@ async def draft_show(
         return "\n".join(lines)
 
     draft = a.drafts.load(draft_id)
-    missing = sorted(set(cards or []) - {card.n for card in draft.cards})
-    if missing:
-        raise ToolError(f"Draft {draft_id} has no card {_numbers(missing)}. It has {_numbers(draft.cards)}.")
-    shown = [card for card in draft.cards if cards is None or card.n in cards]
-    header = f"{_header(draft)}: {_count(len(draft.cards), 'card')}, none of them is in Anki yet."
-    return "\n\n".join([header, *await _cards_text(a, draft, shown)])
+    return await shown_text(a, draft, chosen(draft, cards))
 
 
 async def _added_all_the_same(
@@ -997,13 +1031,19 @@ async def draft_commit(
     ctx: Ctx,
     draft_id: str,
     cards: Annotated[
-        list[int] | None, Field(min_length=1, description="Only these card numbers. Without it: all cards")
+        list[int] | None,
+        Field(
+            min_length=1,
+            description="Only these card numbers. Without it: all cards, or after a review (draft_review) "
+            "the cards the user kept there",
+        ),
     ] = None,
     confirm: Annotated[
         bool,
         Field(
             description="false only when the user said to add the cards without asking, e.g. 'commit them "
-            "directly'. Otherwise their client asks them once more in a dialog"
+            "directly'. Otherwise their client asks them once more in a dialog, except for cards they kept "
+            "in the review"
         ),
     ] = True,
 ) -> str:
@@ -1014,12 +1054,24 @@ async def draft_commit(
     a = app(ctx)
     batch_id = uuid4().hex[:8]
     async with a.drafts.edit(draft_id) as draft:
-        wanted = set(cards) if cards is not None else {card.n for card in draft.cards}
+        if cards is not None:
+            wanted = set(cards)
+        elif any(card.approved or card.note for card in draft.cards):  # the user went through the draft
+            wanted = {card.n for card in draft.cards if card.approved}
+            if not wanted:
+                raise ToolError(
+                    f"The user kept no card of draft {draft_id} in the review. They asked for changes to "
+                    f"{_numbers([card for card in draft.cards if card.note])} (draft_show lists them): apply them "
+                    "with draft_edit, then show the cards again with draft_review."
+                )
+        else:
+            wanted = {card.n for card in draft.cards}
         missing = sorted(wanted - {card.n for card in draft.cards})
         if missing:
             raise ToolError(f"Draft {draft_id} has no card {_numbers(missing)}.")
         selected = [card for card in draft.cards if card.n in wanted]
-        if confirm:
+        # A card kept in the review was approved by the user's own click, not by what Claude says they said.
+        if confirm and not all(card.approved for card in selected):
             decks = ", ".join(sorted({card.deck for card in selected}))
             await ask(
                 ctx,
@@ -1137,6 +1189,12 @@ async def draft_commit(
     waiting = [card for card in draft.cards if card.n not in wanted]
     if waiting:
         lines.append(f"Not committed yet, still in draft {draft_id}: {_numbers(waiting)}.")
+    asked = [card for card in waiting if card.note]
+    if asked:
+        lines.append(
+            f"The user asked for changes to {_numbers(asked)} in the review (draft_show lists them): apply them "
+            "with draft_edit, then show those cards again with draft_review."
+        )
     if not draft.cards:
         lines.append(f"Draft {draft_id} is finished and was deleted.")
     return "\n".join(lines)
