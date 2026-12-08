@@ -228,8 +228,9 @@ async def test_the_cards_reach_the_view_and_not_claude(claude: Client) -> None:
     text = result.content[0].text
     assert f'Draft {draft} "Lineare Algebra": 2 cards open for review in the chat' in text
     assert "invertierbar" not in text and "reflexiv" not in text  # Claude wrote the cards, it need not read them again
+    # Claude Code hands Claude the data for the view instead of the text, so the text is in there too.
     sent = result.structured_content
-    assert sent == {"draft_id": draft, "title": "Lineare Algebra", "deck": "Math", "cards": [1, 2]}
+    assert sent == {"draft_id": draft, "title": "Lineare Algebra", "deck": "Math", "cards": [1, 2], "message": text}
 
     cards = (await view_call(claude, "review_cards", draft_id=draft, cards=[1, 2, 7]))["cards"]
     assert [c["n"] for c in cards] == [1, 2]
@@ -239,6 +240,50 @@ async def test_the_cards_reach_the_view_and_not_claude(claude: Client) -> None:
         'Eine Äquivalenzrelation ist <span class="cloze">reflexiv</span> und <span class="cloze">symmetrisch</span>'
     ]
     assert (await view_call(claude, "review_cards", draft_id="d_000000", cards=[1]))["cards"] == []
+
+
+async def test_a_view_that_never_opens_is_replaced_by_text(claude: Client) -> None:
+    # A client can say that it shows views and still not show this one: the Claude app does so for the server
+    # of a plugin, in its chats and in its Code sessions. The view asks for its cards as soon as it is there,
+    # so a draft that is asked for again without that has no view.
+    draft = draft_id(await call(claude, "draft_add", cards=[BASIC, CLOZE], deck="Math", note_type="Basic", echo=False))
+    first = await claude.call_tool("draft_review", {"draft_id": draft})
+    assert first.structured_content and "call draft_review again" in first.content[0].text
+
+    again = await claude.call_tool("draft_review", {"draft_id": draft})
+    text = again.content[0].text
+    assert again.structured_content is None
+    assert text.startswith("The review view did not open in this client, so here are the cards as text.")
+    assert "#1 Basic" in text and "#2 Cloze (c1, c2)" in text and "Show the cards to the user" in text
+
+    # From then on this client gets text right away, and draft_add no longer points to the view.
+    added = await call(claude, "draft_add", cards=[BASIC], deck="Math", note_type="Basic", allow_duplicate=True)
+    assert "Show the cards to the user" in added and "draft_review" not in added
+    other = await claude.call_tool("draft_review", {"draft_id": draft_id(added)})
+    assert other.structured_content is None and "did not open in this client" in other.content[0].text
+
+
+async def test_a_view_that_opened_is_opened_again(claude: Client) -> None:
+    draft = draft_id(await call(claude, "draft_add", cards=[BASIC, CLOZE], deck="Math", note_type="Basic", echo=False))
+    for _ in range(3):
+        assert (await claude.call_tool("draft_review", {"draft_id": draft})).structured_content["cards"] == [1, 2]
+        await view_call(claude, "review_cards", draft_id=draft, cards=[1, 2])  # the view is there
+
+
+async def test_one_connection_can_show_the_view_in_one_place_and_not_in_another(claude: Client) -> None:
+    # The Claude app serves all its chats over one connection. A view that opened in one of them says nothing
+    # about the next, so only the draft whose view stayed away turns to text.
+    add = {"deck": "Math", "note_type": "Basic", "echo": False, "allow_duplicate": True}
+    shown, hidden, later = [draft_id(await call(claude, "draft_add", cards=[BASIC], **add)) for _ in range(3)]
+    await claude.call_tool("draft_review", {"draft_id": shown})
+    await view_call(claude, "review_cards", draft_id=shown, cards=[1])  # this view is there
+
+    await claude.call_tool("draft_review", {"draft_id": hidden})
+    for _ in range(2):  # also for the cards changed afterwards
+        again = await claude.call_tool("draft_review", {"draft_id": hidden})
+        assert again.structured_content is None and "did not open in this client" in again.content[0].text
+    assert (await claude.call_tool("draft_review", {"draft_id": later})).structured_content["cards"] == [1]
+    assert "call draft_review" in await call(claude, "draft_add", cards=[BASIC], **add)
 
 
 async def test_what_the_user_decided_is_kept_on_the_draft(anki: FakeAnki) -> None:

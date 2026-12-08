@@ -28,10 +28,10 @@ name, even with pictures where it makes sense!
 - **Pictures:** Graphviz graphs, trees and automata, figures cropped from PDFs, plots, image occlusion.
 - **Card rules:** one fact per card, no yes/no questions, lists as clozes, no
   [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing).
-- **Approval:** cards are shown before they are added. In the Claude desktop app you go through them
-  inside the chat, card by card with their pictures and formulas: keep, discard, or type what to change. Other clients
-  show them as text, and those with dialogs, such as Claude Code in a terminal, also ask directly.
-  "Commit directly" skips this, for example in scheduled runs.
+- **Approval:** cards are shown before they are added. A client with MCP Apps lets you go through them
+  inside the chat, card by card with their pictures and formulas: keep, discard, or type what to change.
+  Other clients show them as text, and those with dialogs, such as Claude Code in a terminal, also ask
+  directly. "Commit directly" skips this, for example in scheduled runs.
 - **Weak cards:** finds cards that keep failing and rewrites them. Review history is kept.
 - **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. Subagents go through every past
   exam, exercise sheet and lecture, rank the topics by how often the exams ask them, then write, illustrate
@@ -110,6 +110,9 @@ elsewhere it returns the cards as text. The view it opens is one HTML page that 
 loads nothing from the internet. It gets the cards and pictures through three tools Claude does not see
 (`review_cards`, `review_image`, `review_submit`), so showing them costs no tokens, and it stores what you decide
 in the draft: `draft_commit` then adds the cards you kept without asking again.
+
+The Claude desktop app does not show the views of a plugin yet (December 2026), although it says it does.
+If nothing appears, tell Claude: `draft_review` then returns the cards as text, for the rest of the session.
 
 ## Other MCP clients
 

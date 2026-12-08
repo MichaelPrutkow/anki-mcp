@@ -1,10 +1,22 @@
 # Changelog
 
+## 3.5.1 (2026-12-08)
+
+Fixed
+
+- A client can say that it shows the review view and still not show it. The Claude desktop app does so
+  for the server of a plugin, in its chats and in its Code sessions, so 3.5.0 showed you nothing there.
+  `draft_review` now notices that a view never asked for its cards: called again for that draft, it
+  returns the cards as text, and as long as no view has opened at all it does so for every draft from
+  then on. Tell Claude when nothing appears.
+- Claude Code hands Claude the data meant for the view instead of the text next to it, so the note on
+  what to do after the review got lost. It is now part of both.
+
 ## 3.5.0 (2026-12-08)
 
 New
 
-- `draft_review` shows a draft inside the chat, in clients with MCP Apps such as the Claude desktop app.
+- `draft_review` shows a draft inside the chat, in clients with MCP Apps.
   You go through the cards one by one, with their pictures, rendered formulas and the answers of cloze cards filled in: keep,
   discard, or type what Claude should change. Arrow keys work, `Keep all` takes the rest at once, and
   `Finish` hands the result to Claude. The cards and pictures go from the server straight to the view, not
