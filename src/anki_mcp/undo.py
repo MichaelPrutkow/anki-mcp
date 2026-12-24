@@ -158,7 +158,8 @@ def _nothing_there(batch_id: str, history: History) -> ToolError:
 
 async def _empty_decks(a: App, decks: set[str]) -> str:
     """Names the decks that have no card any more: only the user can delete a deck."""
-    names = sorted(decks - {"Default"})
+    ids: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+    names = sorted(name for name in decks if ids.get(name, 1) != 1)  # 1 is the default deck, which always stays
     found = await a.anki.multi([("findCards", {"query": deck_query(name)}) for name in names]) if names else []
     empty = [f"'{name}'" for name, cards in zip(names, found, strict=True) if cards == []]
     if not empty:
@@ -620,7 +621,7 @@ def _latest(history: History, journal: Path) -> str:
         lines.append(f"{batch_id} {when:%Y-%m-%d %H:%M}: {_described(batch)}{state}")
     if (older := len(batches) - MAX_LISTED) > 0:
         lines.append(f"{older} older ones are in {journal}, one line each with its batch_id.")
-    return "\n".join([*lines, "Call undo with the id of the one the user means."])
+    return "\n".join([*lines, "Call undo with the id of the one the user means, of several the newest first."])
 
 
 @tool("Undo a batch", OVERWRITES)

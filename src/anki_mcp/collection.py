@@ -285,7 +285,7 @@ async def overview(
             tree = [s or {} for n, s in by_name.items() if n == name or n.startswith(name + "::")]
             total = sum(s.get("total_in_deck", 0) for s in tree)
             if total == 0:
-                if name != "Default":
+                if ids[name] != 1:  # the default deck, which always stays, whatever it is called
                     empty.append(name)
                 continue
             s = by_name[name] or {}

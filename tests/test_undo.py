@@ -441,9 +441,12 @@ async def test_a_note_comes_back_next_to_one_that_says_the_same(client: Client, 
     assert [front(anki, nid) for nid in anki.notes] == ["eins", "eins"]
 
 
-async def test_the_default_deck_is_not_offered_for_deletion(client: Client, anki: FakeAnki) -> None:
-    text = await call(client, "undo", batch_id=batch_id(await add(client, "eins", deck="Default")))
+@pytest.mark.parametrize("name", ["Default", "Standard"])  # as a German Anki calls it
+async def test_the_default_deck_is_not_offered_for_deletion(client: Client, anki: FakeAnki, name: str) -> None:
+    anki.decks = {name: 1, "Math": 2}
+    text = await call(client, "undo", batch_id=batch_id(await add(client, "eins", deck=name)))
     assert "deleted 1 note" in text and "empty now" not in text
+    assert "Empty decks: Math\n" in await call(client, "overview")
 
 
 async def test_a_card_suspended_before_stays_suspended(client: Client, anki: FakeAnki) -> None:

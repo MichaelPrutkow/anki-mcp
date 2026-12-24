@@ -13,7 +13,7 @@ Safety
 - An undo can be undone, and a batch in steps: what was left alone or failed the first time is still there for
   the next call. A forced undo that overwrites newer text can be taken back too.
 - Deleted cards come back suspended and in their own decks if they were, also from a Custom Study deck, and next
-  to a card that says the same.
+  to a card that says the same. They only come back in the Anki profile they were deleted from.
 - No card number is there twice after an undo. A note that comes back gets the next number if another card has
   its own by now.
 - A dialog answers only for what it showed. What was edited in Anki or added to the draft while it was open is
@@ -31,22 +31,26 @@ New
   now also says when a picture or sound is no longer on a card.
 - `stats` lists the cards you flagged red first, and counts answers you gave early in a filtered deck.
 - A note that moves into another deck with card numbers gets the next number there.
-- `draft_edit` finds text the way it is shown, also across lines and with `&` and `<`.
+- `draft_edit` finds text the way it is shown, also across lines and with `&` and `<`. Its regular expressions
+  know `\g<1>` and `\g<0>`.
 - `stage_image` also opens AVIF, TIFF and BMP, and says what to do with an SVG file or the link of a web page.
 - When the Claude app declines a confirmation by itself, as in threads of a project, Claude now tells you so
   and where it works. Before, it took that for your no.
 
 Fixed on cards
 
-- `x<y` and `i<n` cut off the rest of the card in Anki, while the preview showed all of it.
+- `x<y` and `i<n` cut off the rest of the card in Anki, while the preview showed all of it. Of `<branch_name>`,
+  `<Größe>` and `a<b->size` the part in brackets was missing.
 - `}}` in a formula or in code ended the cloze around it too early.
 - `%` in a formula made the rest of it disappear.
 - Formulas with every backslash doubled showed up as source text.
 - Code in `<pre>` lost its indentation.
-- `E = h\nu` turned into `E = hu`: `\nu`, `\ne` and `\ni` are repaired now too.
+- `E = h\nu` turned into `E = hu`: `\nu`, `\ne` and `\ni` are repaired now too, and so is `\notin` at the start of
+  a formula.
 - `&notEmpty` in code showed up as `¬Empty`, because a browser reads the start of it as a name for a sign.
-- Claude is told about more that Anki does not show as meant: Markdown, a `::` that turns half of an answer
-  into its hint, misspelled clozes, `$2^n$`, `&`, `#`, double exponents in formulas, and commands inside `\text{}`.
+- Claude is told about more that Anki does not show as meant: Markdown, HTML comments, a `::` that turns half of an
+  answer into its hint, misspelled clozes and those that end inside code, `$2^n$`, `&`, `#`, double exponents in
+  formulas, and commands inside `\text{}`.
   `update_notes` only names what the change brings, not what the card had before.
 - The preview, `search_notes` and `export_notes` no longer show 2<sup>8</sup> as 28 or run table cells
   together. The preview keeps the indentation of code.
@@ -66,7 +70,8 @@ Pictures and PDFs
 - Masks find formulas, minus signs, umlauts, upward axis names and labels that are part of longer ones, and they
   cover the letters in plots by matplotlib and in PDFs made by macOS, where half a line stayed readable.
 - A label that stands on a picture twice needs a mask at each place. The result says which labels can still be read.
-- An animated GIF stays animated. Photos in a wide colour space no longer look pale.
+- An animated GIF stays animated. Photos in a wide colour space no longer look pale. Graphs with a transparent
+  background are no longer black on black.
 
 YouTube
 
@@ -80,6 +85,10 @@ Fixed elsewhere
 - `undo` of `organize_notes` works after one of the notes was deleted. It finds decks that were renamed since,
   and names decks that are empty now.
 - `undo` of a text change keeps the card number.
+- Requests right after a change failed now and then with the AnkiConnect most people have, because the plugin used a
+  connection again that Anki was closing.
+- With that AnkiConnect, taking off the tag `Exam` also took off `Exam::2024`.
+- In an Anki that is not in English, cards for a new deck could be refused.
 - `stats` failed on collections with many reviews. It now takes about a fifth of the time. Its true retention is
   counted by the rule Anki uses, and rescheduled cards are no reviews any more.
 - After Anki was started by the plugin, the first call no longer comes too early.
