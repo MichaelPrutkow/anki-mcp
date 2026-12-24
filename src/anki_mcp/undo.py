@@ -26,6 +26,7 @@ from anki_mcp.collection import (
     remove_notes,
     tag_calls,
     updated,
+    write_fields,
 )
 from anki_mcp.server import BATCH_PREFIX, OVERWRITES, App, Ctx, app, confirm, tool
 from anki_mcp.text import as_stored, count, strip_html, truncate
@@ -422,8 +423,10 @@ async def _restore_fields(
     updates: list[tuple[dict[str, Any], dict[str, Any]]],
     force: bool = False,
     switched: dict[str, Any] | None = None,
+    as_batch: bool = True,
 ) -> Outcome:
-    """Give changed notes (what the batch did to each, and what Anki has now) their fields from before the batch."""
+    """Give changed notes (what the batch did to each, and what Anki has now) their fields from before the batch. As a
+    batch of its own, it can be undone."""
     a = app(ctx)
     planned: list[Planned] = []
     outcome = Outcome()
@@ -462,7 +465,10 @@ async def _restore_fields(
             about = {"numbering": {**switched, **now}}
         else:  # or somebody switched the numbers again since
             switched = None
-        redo, saved, problems = await change_fields(a, planned, undo_of=batch_id, **about) if planned else ("", [], [])
+        if planned and as_batch:
+            redo, saved, problems = await change_fields(a, planned, undo_of=batch_id, **about)
+        else:
+            redo, (saved, problems) = "", await write_fields(a, planned)
         if switched:
             a.numbering.set(switched["deck_id"], switched["highest"])
     outcome.record |= {"as": redo} if redo else {}
@@ -529,8 +535,8 @@ async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history
     stayed = [nid for nid in numbered if nid in infos and {*moved_on}.intersection(infos[nid]["cards"])]
     if numbered:  # the notes got a number of the deck they were moved to
         back = [(update, infos[nid]) for nid, update in numbered.items() if nid in infos and nid not in stayed]
-        outcome = await _restore_fields(ctx, batch_id, back)
-        outcome.record.pop("as", None)  # that batch brings back the numbers, but neither the tags nor the move
+        # A batch would bring back the numbers, but neither the tags nor the move.
+        outcome = await _restore_fields(ctx, batch_id, back, as_batch=False)
         done.append("card numbers as before")
     outcome.message = f"Undid batch {batch_id}: {', '.join(done) or 'nothing was left to take back'}."
     if returned:
@@ -685,7 +691,7 @@ async def _undo(ctx: Ctx, batch_id: str, history: History, force: bool) -> str:
     try:  # only now: the journal has to know of an undo that is done, whatever happens here
         for step in outcome.then:
             outcome.message += await step()
-    except AnkiError as exc:
+    except (AnkiError, ToolError) as exc:
         outcome.message += f" Card numbers and empty decks were not checked any more: {exc}"
     if outcome.problems:
         outcome.message += " Not undone, call undo again for these once the cause is gone:"

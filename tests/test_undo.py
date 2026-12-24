@@ -173,7 +173,10 @@ async def test_a_number_that_comes_back_in_another_deck_is_there_once(client: Cl
     assert [number_of(anki, nid) for nid in (first, second)] == [2, 1]
 
 
-async def test_a_note_added_back_gets_the_next_number_if_its_own_is_taken(client: Client, anki: FakeAnki) -> None:
+@pytest.mark.parametrize("lost", [None, "updateNoteFields"])
+async def test_a_note_added_back_gets_the_next_number_if_its_own_is_taken(
+    client: Client, anki: FakeAnki, lost: str | None
+) -> None:
     await call(client, "number_cards", deck="Math")
     await add(client, "eins", "zwei")
     first, second = sorted(anki.notes)
@@ -181,8 +184,10 @@ async def test_a_note_added_back_gets_the_next_number_if_its_own_is_taken(client
     await call(client, "number_cards", deck="Math", remove=True)
     await call(client, "number_cards", deck="Math")  # counts from 1 again
     assert number_of(anki, second) == 1
+    anki.times_out_once = lost
     text = await call(client, "undo", batch_id=deleted)
-    assert f"the old ones are taken by now: {newest(anki)} is #2." in text
+    assert text.startswith(f"Undid batch {deleted}: added 1 deleted note back")
+    assert ("not checked any more: Anki did not" if lost else f"are taken by now: {newest(anki)} is #2.") in text
     assert (number_of(anki, second), number_of(anki, newest(anki))) == (1, 2)
 
 
@@ -841,6 +846,19 @@ async def test_undo_of_switching_on_names_the_numbers_given_since(client: Client
     await add(client, "zwei", deck="Math")
     undone = await call(client, "undo", batch_id=batch_id(text))
     assert "New cards of 'Math' get no number any more, but 1 note keeps its number" in undone
+
+
+async def test_undo_of_a_move_makes_no_batch_with_only_its_numbers(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    await add(client, "eins", deck="Bio")
+    moved = batch_id(await call(client, "organize_notes", note_ids=[newest(anki)], deck="Math"))
+    assert number_of(anki, newest(anki)) == 1
+    anki.times_out_once = "updateNoteFields"
+    assert "undo(" not in await fails(client, "undo", batch_id=moved)
+    assert "1 card back in Bio, card numbers as before" in await call(client, "undo", batch_id=moved)
+    assert number_of(anki, newest(anki)) is None
+    listed = await call(client, "undo")
+    assert "undo of" not in listed and f"{moved} " in listed  # it would bring the number back, but not the move
 
 
 async def test_a_note_moved_on_by_the_user_keeps_deck_and_number(client: Client, anki: FakeAnki) -> None:
