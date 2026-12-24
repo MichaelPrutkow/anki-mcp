@@ -607,6 +607,21 @@ def _tags(tags: list[str] | None) -> list[str]:
     return list(dict.fromkeys(tag for item in tags or [] if (tag := canonical_tag(item))))
 
 
+def tag_calls(
+    infos: list[dict[str, Any]], off: dict[str, list[int]], on: dict[str, list[int]]
+) -> list[tuple[str, dict[str, Any]]]:
+    """The calls that take tags off notes and then put others on; both are tag -> notes. Older versions of AnkiConnect
+    take the subtags off with a tag, so the ones a note had are put on again."""
+    subtags: dict[str, list[int]] = {}
+    for info in infos:
+        gone = {tag.casefold() for tag, notes in off.items() if info["noteId"] in notes}
+        for tag in info["tags"]:
+            if tag.casefold() not in gone and tag.casefold().startswith(tuple(f"{one}::" for one in gone)):
+                subtags.setdefault(tag, []).append(info["noteId"])
+    calls = [("removeTags", {"notes": notes, "tags": tag}) for tag, notes in off.items() if notes]
+    return calls + [("addTags", {"notes": n, "tags": tag}) for tag, n in (*subtags.items(), *on.items()) if n]
+
+
 async def _numbers_in(a: App, deck: str, infos: list[dict[str, Any]]) -> tuple[int, list[Planned], dict[int, int]]:
     """For notes that move into another numbered deck: the next numbers there, because their old ones may be taken.
     Call it under numbering.lock(). Returns the deck's id for the counter, the changed fields and the new numbers."""
@@ -732,24 +747,20 @@ async def organize_notes(
             incoming = [i for i in infos if all(numbering.series_of(before[card]) != series for card in i["cards"])]
         new = "" if target in decks else " (a new deck)"
         done.append(f"moved {count(len(moving), 'card')} to {target}{new}")
-    for tags, action, key, has in (
-        (adding, "addTags", "tags_added", False),
-        (removing, "removeTags", "tags_removed", True),
+    # Which notes each tag changes. Anki ignores case in tags.
+    has = {info["noteId"]: {tag.casefold() for tag in info["tags"]} for info in infos}
+    added = {tag: notes for tag in adding if (notes := [nid for nid in has if tag.casefold() not in has[nid]])}
+    removed = {tag: notes for tag in removing if (notes := [nid for nid in has if tag.casefold() in has[nid]])}
+    calls += tag_calls(infos, off=removed, on=added)
+    for tags, changed, key, verb in (
+        (adding, added, "tags_added", "added"),
+        (removing, removed, "tags_removed", "took off"),
     ):
-        # Which notes each tag changes. Anki ignores case in tags.
-        changed = {
-            tag: [i["noteId"] for i in infos if (tag.casefold() in {t.casefold() for t in i["tags"]}) == has]
-            for tag in tags
-        }
-        changed = {tag: notes for tag, notes in changed.items() if notes}
         if changed:
-            calls.append((action, {"notes": note_ids, "tags": " ".join(changed)}))
             entry[key] = changed
         if tags:
-            verb = "added" if action == "addTags" else "took off"
-            done.append(
-                f"{verb} {' '.join(tags)} ({count(len({n for notes in changed.values() for n in notes}), 'note')})"
-            )
+            notes = {nid for ids in changed.values() for nid in ids}
+            done.append(f"{verb} {' '.join(tags)} ({count(len(notes), 'note')})")
     if suspend is not None and cards:
         was = await a.anki.invoke("areSuspended", cards=cards)
         flipped = [card for card, state in zip(cards, was, strict=True) if state is not None and state != suspend]

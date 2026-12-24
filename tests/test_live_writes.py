@@ -144,7 +144,7 @@ async def box(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncGenerator
     real_client, flaky = httpx.AsyncClient, Flaky()
     monkeypatch.setenv("HOME", str(tmp_path))  # drafts, journal, counters and pictures go to a temporary folder
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(transport=flaky, **kwargs))
-    async with real_client(timeout=60.0, trust_env=False) as http:
+    async with real_client(timeout=60.0, trust_env=False, headers={"Connection": "close"}) as http:
         sandbox = Sandbox(http, flaky, tmp_path)
         before = await sandbox.fingerprint()
         tags = set(await sandbox.anki("getTags"))

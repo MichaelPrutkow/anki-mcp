@@ -208,9 +208,11 @@ class FakeAnki:
             self.notes[nid]["tags"] += [tag for tag in tags.split() if tag.lower() not in have]
 
     def removeTags(self, notes: list[int], tags: str) -> None:
-        gone = {tag.lower() for tag in tags.split()}
+        """With their subtags, as AnkiConnect did until its rewrite in December 2026."""
+        gone = tuple(f"{tag.lower()}::" for tag in tags.split())
         for nid in self._existing(notes):
-            self.notes[nid]["tags"] = [tag for tag in self.notes[nid]["tags"] if tag.lower() not in gone]
+            have = self.notes[nid]["tags"]
+            self.notes[nid]["tags"] = [tag for tag in have if not f"{tag.lower()}::".startswith(gone)]
 
     def changeDeck(self, cards: list[int], deck: str) -> None:
         if deck in self.filtered:

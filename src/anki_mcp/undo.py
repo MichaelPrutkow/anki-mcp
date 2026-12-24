@@ -23,6 +23,7 @@ from anki_mcp.collection import (
     numbers_apart,
     numbers_of,
     remove_notes,
+    tag_calls,
     updated,
 )
 from anki_mcp.server import BATCH_PREFIX, OVERWRITES, App, Ctx, app, confirm, tool
@@ -44,12 +45,19 @@ class History:
         self._notes: dict[int, int] = {}
         self._cards: dict[int, int] = {}
         self.added: set[int] = set()  # every note the plugin knows it added
+        self.untold: set[str] = set()  # tags of notes that are in Anki again, under ids the journal does not have
         for entry in entries:
             if entry["kind"] == "undo":
+                if "new_notes" not in entry:  # the undo of a deletion did not name them before version 3.6
+                    brought_back = self.batches.get(entry["undo_of"], [{}])[-1].get("deleted", [])
+                    self.untold |= {tag for note in brought_back for tag in note["tags"]}
                 self._notes |= dict(entry.get("new_notes", []))
                 self._cards |= dict(entry.get("new_cards", []))
                 self._take_back(entry)
             elif batch_id := entry.get("batch_id"):
+                if (switched := entry.get("numbering")) and "on" not in switched:  # nor did number_cards say this
+                    switched["on"] = any(numbers_of(update["after"]) for update in entry["updated"])
+                    entry["by"] = "number_cards"
                 self.batches.setdefault(batch_id, []).append(entry)
                 notes = {_id(note) for key in ("created", "updated", "deleted") for note in entry.get(key, [])}
                 self._left[batch_id] = self.left(batch_id) | notes
@@ -60,10 +68,20 @@ class History:
         """The notes of a batch that undo has not taken back, by the ids they have now, and REST. Empty: undone."""
         return {self.note(nid) for nid in self._left.get(batch_id, {REST})}
 
+    def notes_left(self, batch_id: str, notes: Iterable[int]) -> list[int]:
+        """Those of the notes that undo has not taken back, by the ids they have now."""
+        left = self.left(batch_id)
+        return [nid for nid in map(self.note, notes) if REST in left or nid in left]
+
+    def cards_left(self, batch_id: str, cards: Iterable[int]) -> list[int]:
+        """The same for cards."""
+        left = {self.card(card) for card in self._left.get(batch_id, {REST})}
+        return [card for card in map(self.card, cards) if REST in left or card in left]
+
     def _take_back(self, undo: dict[str, Any]) -> None:
         batch_id = undo["undo_of"]
-        left = {self.note(nid) for nid in [*undo.get("kept", []), *undo.get("failed", [])]}
-        done = self.left(batch_id) - left
+        left = {*undo.get("kept", []), *undo.get("failed", [])}
+        done = self.left(batch_id) - {self.note(nid) for nid in left}
         self._left[batch_id], self.redo[batch_id] = left, undo.get("as", "")
         if redo := undo.get("as"):
             self._left[redo] = self.left(redo) | done  # with the notes that were as before already
@@ -129,7 +147,7 @@ def _nothing_there(batch_id: str, history: History) -> ToolError:
             f"None of the notes of batch {batch_id} is in Anki, so nothing was undone. Either they were deleted, or "
             "another profile is open in Anki."
         )
-    but = f", except {count(len(left), 'note')} not in Anki now" if left else ""
+    but = ", except notes that are not in Anki now" if left else ""
     again = f' undo("{redo}") takes that back.' if (redo := history.redo[batch_id]) else ""
     return ToolError(f"Batch {batch_id} was already undone{but}.{again}")
 
@@ -149,14 +167,16 @@ async def _undo_commit(ctx: Ctx, batch_id: str, history: History, force: bool) -
     """Delete the notes of a commit, except those the user studied or edited since (unless forced)."""
     a = app(ctx)
     batch = history.batches.get(batch_id, [])
-    tagged: list[int] = await a.anki.invoke("findNotes", query=f"tag:{BATCH_PREFIX}{batch_id}")
+    tag = BATCH_PREFIX + batch_id
+    tagged: list[int] = await a.anki.invoke("findNotes", query=f"tag:{tag}")
     if not tagged and not batch and batch_id not in history.redo:
         raise ToolError(f"There is no batch '{batch_id}'. Without a batch id, undo lists the latest ones.")
     ids = [history.note(_id(note)) for entry in batch for note in entry.get("created", [])]
     copies: list[int] = []
-    if any("created" in entry for entry in batch) and batch[-1].get("complete", True):
+    known = any("created" in entry for entry in batch) and batch[-1].get("complete", True)
+    if known and tag not in history.untold:
         copies = sorted(set(tagged) - set(ids))  # a copy made in Anki has the tag of the original
-    else:  # nobody knows which notes Anki added before its answer got lost
+    else:  # nobody knows which notes Anki added before its answer got lost, or an undo of an older version
         ids += tagged
     ids = list(dict.fromkeys(ids))
     infos = [info for info in await a.anki.invoke("notesInfo", notes=ids) if info] if ids else []
@@ -443,40 +463,40 @@ async def _switch_back(a: App, switched: dict[str, Any]) -> str:
 async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history: History) -> Outcome:
     """Take back the tags, the move and the suspension of a batch, as far as they still stand."""
     a = app(ctx)
-    calls: list[tuple[str, dict[str, Any]]] = []
-    done: list[str] = []
-    tagged: set[int] = set()
-    for key, action in (("tags_added", "removeTags"), ("tags_removed", "addTags")):
-        for tag, notes in entry.get(key, {}).items():
-            notes = [history.note(nid) for nid in notes]
-            tagged |= set(notes)
-            calls.append((action, {"notes": notes, "tags": tag}))
-    if calls:
-        done.append("tags as before")
-    moved = {deck: [history.card(card) for card in in_deck] for deck, in_deck in entry.get("moved", {}).items()}
-    flipped = [history.card(card) for card in entry.get("suspended", [])]
+    added, removed = (
+        {tag: history.notes_left(batch_id, notes) for tag, notes in entry.get(key, {}).items()}
+        for key in ("tags_added", "tags_removed")
+    )
+    numbered = {history.note(update["note_id"]): update for update in entry.get("updated", [])}
+    numbered = {nid: numbered[nid] for nid in history.notes_left(batch_id, numbered)}
+    moved = {deck: history.cards_left(batch_id, in_deck) for deck, in_deck in entry.get("moved", {}).items()}
+    flipped = history.cards_left(batch_id, entry.get("suspended", []))
+
+    notes = sorted({*numbered, *(nid for tagged in (*added.values(), *removed.values()) for nid in tagged)})
+    infos = {i["noteId"]: i for i in (await a.anki.invoke("notesInfo", notes=notes) if notes else []) if i}
     cards = list(dict.fromkeys([*flipped, *(card for in_deck in moved.values() for card in in_deck)]))
     # Cards deleted since: Anki says None for them here, and refuses a whole call that names one of them.
     states = await a.anki.invoke("areSuspended", cards=cards) if cards else []
     there = {card for card, state in zip(cards, states, strict=True) if state is not None}
-    if not there and not (tagged and any(await a.anki.invoke("notesInfo", notes=sorted(tagged)))):
+    if not there and not infos:
         raise _nothing_there(batch_id, history)
 
+    calls = tag_calls([*infos.values()], off=added, on=removed)
+    done = ["tags as before"] if calls else []
     decks, _ = await _decks_now(a, entry)
     target = _named_now(decks, entry.get("moved_to", ""))
     moved_on: list[int] = []
     returned: dict[str, list[int]] = {}
-    if moved:
-        homes = await home_decks(a, sorted(there))
-        for name, in_deck in moved.items():
-            old = _named_now(decks, name)
-            # A card the user moved on since stays where they put it.
-            back = [card for card in in_deck if homes.get(card) in (target, old)]
-            moved_on += [card for card in in_deck if card in there and card not in back]
-            if back:
-                returned[old] = back
-                calls.append(("changeDeck", {"cards": back, "deck": old}))
-                done.append(f"{count(len(back), 'card')} back in {old}")
+    homes = await home_decks(a, sorted(there)) if moved else {}
+    for name, in_deck in moved.items():
+        old = _named_now(decks, name)
+        # A card the user moved on since stays where they put it.
+        back = [card for card in in_deck if homes.get(card) in (target, old)]
+        moved_on += [card for card in in_deck if card in there and card not in back]
+        if back:
+            returned[old] = back
+            calls.append(("changeDeck", {"cards": back, "deck": old}))
+            done.append(f"{count(len(back), 'card')} back in {old}")
     if left := [card for card in flipped if card in there]:
         calls.append(("unsuspend" if entry["suspend"] else "suspend", {"cards": left}))
         done.append(f"{count(len(left), 'card')} {'no longer' if entry['suspend'] else 'again'} suspended")
@@ -485,20 +505,21 @@ async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history
         raise ToolError(f"Not everything is back as it was: {'; '.join(failed)}. Call undo again once that is solved.")
 
     outcome = Outcome()
-    if numbered := entry.get("updated", []):  # the notes got a number of the deck they were moved to
-        infos = await a.anki.invoke("notesInfo", notes=[history.note(update["note_id"]) for update in numbered])
-        back = [pair for pair in zip(numbered, infos, strict=True) if pair[1] and not {*pair[1]["cards"]} & {*moved_on}]
+    stayed = [nid for nid in numbered if nid in infos and {*moved_on}.intersection(infos[nid]["cards"])]
+    if numbered:  # the notes got a number of the deck they were moved to
+        back = [(update, infos[nid]) for nid, update in numbered.items() if nid in infos and nid not in stayed]
         outcome = await _restore_fields(ctx, batch_id, back)
         done.append("card numbers as before")
     outcome.message = f"Undid batch {batch_id}: {', '.join(done) or 'nothing was left to take back'}."
     if returned:
         outcome.arrived = returned, f"cid:{','.join(str(card) for back in returned.values() for card in back)}"
     if moved_on:
-        outcome.failed += moved_on
         stay = "stays where it is, it was" if len(moved_on) == 1 else "stay where they are, they were"
         outcome.message += f" {count(len(moved_on), 'card')} {stay} moved on since."
-    if gone := len(cards) - len(there):
-        outcome.message += f" {count(gone, 'card')} no longer in Anki."
+    if gone := [card for card in cards if card not in there]:
+        outcome.message += f" {count(len(gone), 'card')} no longer in Anki."
+    # The user may put the first back, and the undo of a deletion the others. Then undo works for these.
+    outcome.failed += [*moved_on, *stayed, *gone, *(nid for nid in notes if nid not in infos)]
     if target:
         outcome.message += await _empty_decks(a, {target})
     return outcome
@@ -570,8 +591,9 @@ def _latest(history: History, journal: Path) -> str:
         when = datetime.fromisoformat(batch[0]["ts"]).astimezone()  # the user's time
         left, state = history.left(batch_id), ""
         if REST not in left:
-            what = "card" if batch[-1]["kind"] == "organize" else "note"
-            state = f" (undone, except {count(len(left), what)})" if left else " (undone)"
+            state = f" (undone, except {count(len(left), 'note')})" if left else " (undone)"
+            if left and batch[-1]["kind"] == "organize":  # some of these are cards
+                state = " (undone in part)"
         lines.append(f"{batch_id} {when:%Y-%m-%d %H:%M}: {_described(batch)}{state}")
     if (older := len(batches) - MAX_LISTED) > 0:
         lines.append(f"{older} older ones are in {journal}, one line each with its batch_id.")

@@ -178,8 +178,10 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
     url = os.environ.get("ANKI_CONNECT_URL") or DEFAULT_ANKI_CONNECT_URL
     if "://" not in url:
         url = f"http://{url}"
+    # AnkiConnect closes a connection after its answer. Older versions do not say so, and a second request gets lost.
+    headers = {"Connection": "close"}
     # A proxy from the environment must not get the requests to Anki on this computer: it could not reach it.
-    async with httpx.AsyncClient(timeout=30.0, trust_env=not is_local(url)) as http:
+    async with httpx.AsyncClient(timeout=30.0, trust_env=not is_local(url), headers=headers) as http:
         anki = AnkiClient(http, url)
         yield App(
             anki=anki,

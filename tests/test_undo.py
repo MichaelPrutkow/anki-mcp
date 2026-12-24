@@ -11,6 +11,7 @@ from helpers import BASIC, BOTH_PROTOCOLS, CLOZE, Dialog, add, batch_id, call, d
 from mcp.client import Client
 
 from anki_mcp import numbering, undo
+from anki_mcp.collection import Journal
 from anki_mcp.server import mcp
 
 pytestmark = pytest.mark.anyio
@@ -27,6 +28,47 @@ async def test_old_batches_without_journal_can_be_undone(client: Client, anki: F
     assert "already undone" in await fails(client, "undo", batch_id="0badc0de")
     assert "added 1 deleted note back" in await call(client, "undo", batch_id=batch_id(text))
     assert "deleted 1 note" in await call(client, "undo", batch_id="0badc0de")
+
+
+def as_version_3_5(tmp_path: Path) -> None:
+    """Write the journal again as version 3.5 wrote it, with less in it."""
+    journal = tmp_path / ".anki-mcp" / "journal.jsonl"
+    lines = {}
+    for entry in Journal(journal).entries():
+        for key in ("cards", "complete", "by", "deck_ids", "failed", "as", "new_notes", "new_cards"):
+            entry.pop(key, None)
+        entry.get("numbering", {}).pop("on", None)
+        for note in entry.get("deleted", []):
+            del note["cards"]
+        if "created" in entry:
+            entry["created"] = [note["note_id"] for note in entry["created"]]
+        lines[entry.get("batch_id", entry.get("undo_of")), entry["kind"]] = json.dumps(entry)  # one line, not two
+    journal.write_text("\n".join(lines.values()) + "\n")
+
+
+async def test_card_numbers_of_an_older_version_can_be_undone(client: Client, anki: FakeAnki, tmp_path: Path) -> None:
+    await add(client, "eins", "zwei", deck="Math")
+    on = batch_id(await call(client, "number_cards", deck="Math"))
+    off = batch_id(await call(client, "number_cards", deck="Math", remove=True))
+    as_version_3_5(tmp_path)
+    listed = await call(client, "undo")
+    assert listed.count('changed numbers of 2 notes, first "eins"') == 2, listed
+    assert "restored 2 notes" in await call(client, "undo", batch_id=off)
+    assert [number_of(anki, nid) for nid in anki.notes] == [1, 2]
+    assert "card numbers up to #2" in await call(client, "overview", deck="Math")
+    assert "restored 2 notes" in await call(client, "undo", batch_id=on)
+    assert [number_of(anki, nid) for nid in anki.notes] == [None, None]
+    assert "card numbers" not in await call(client, "overview", deck="Math")
+
+
+async def test_a_commit_takes_the_notes_with_it_that_an_older_version_brought_back(
+    client: Client, anki: FakeAnki, tmp_path: Path
+) -> None:
+    added = batch_id(await add(client, "eins", "zwei"))
+    await call(client, "undo", batch_id=batch_id(await call(client, "delete_notes", note_ids=[min(anki.notes)])))
+    as_version_3_5(tmp_path)
+    assert "deleted 2 notes" in await call(client, "undo", batch_id=added)
+    assert not anki.notes
 
 
 async def test_every_undo_of_an_update_can_be_taken_back(client: Client, anki: FakeAnki) -> None:
@@ -171,7 +213,7 @@ async def test_a_note_that_was_deleted_during_an_undo_can_still_get_its_text_bac
     text = await call(client, "undo", batch_id=batch)
     assert "restored 1 note" in text and "1 note no longer in Anki" in text
     refused = await fails(client, "undo", batch_id=batch)
-    assert f'already undone, except 1 note not in Anki now. undo("{batch_id(text)}") takes that back.' in refused
+    assert "already undone, except notes that are not in Anki now." in refused and batch_id(refused) == batch_id(text)
     await call(client, "undo", batch_id=deleted)
     assert "restored 1 note" in await call(client, "undo", batch_id=batch)
     assert not any("neu" in note["fields"]["Back"]["value"] for note in anki.notes.values())
@@ -438,6 +480,28 @@ async def test_undo_works_after_one_of_the_notes_was_deleted(client: Client, ank
     anki.changeDeck([first], "Math::Analysis")  # by the user, so nothing is left to do
     assert "moved on" not in await call(client, "undo", batch_id=batch_id(text))
     assert note["deck"] == "Math::Analysis"
+
+
+async def test_a_deleted_note_can_go_back_to_its_deck_later(client: Client, anki: FakeAnki) -> None:
+    await add(client, "eins", "zwei", deck="Math")
+    first, second = sorted(anki.notes)
+    text = await call(client, "organize_notes", note_ids=[first, second], add_tags=["neu"], deck="Bio", suspend=True)
+    organized = batch_id(text)
+    deleted = batch_id(await call(client, "delete_notes", note_ids=[first]))
+    text = await call(client, "undo", batch_id=organized)
+    assert "1 card back in Math" in text and "1 card no longer in Anki" in text
+    assert "(undone in part)" in await call(client, "undo")
+    assert "except notes that are not in Anki now" in await fails(client, "undo", batch_id=organized)
+    anki.suspend([second])  # what the user does from now on stays
+    anki.addTags([second], "neu")
+
+    await call(client, "undo", batch_id=deleted)
+    assert "1 card back in Math" in await call(client, "undo", batch_id=organized)
+    first = newest(anki)
+    assert [anki.notes[nid]["deck"] for nid in (first, second)] == ["Math", "Math"]
+    assert anki.areSuspended([first, second]) == [False, True]
+    assert ["neu" in anki.notes[nid]["tags"] for nid in (first, second)] == [False, True]
+    assert "already undone." in await fails(client, "undo", batch_id=organized)
 
 
 async def test_a_step_that_fails_is_named_and_the_others_can_be_undone(

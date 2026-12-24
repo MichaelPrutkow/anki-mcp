@@ -912,6 +912,25 @@ async def test_a_proxy_stays_out_of_the_way_to_anki_on_this_computer(
     assert [kwargs["trust_env"] for kwargs in made] == [False, True]
 
 
+async def test_every_request_to_anki_gets_its_own_connection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """AnkiConnect closes a connection after its answer. Older versions do not announce it and can be a moment late."""
+
+    async def answer_once(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        body = b'{"result": ["Default"], "error": null}'
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+        await asyncio.sleep(0.05)
+        writer.close()
+
+    async with await asyncio.start_server(answer_once, "127.0.0.1", 0) as ankiconnect:
+        port = ankiconnect.sockets[0].getsockname()[1]
+        monkeypatch.setenv("ANKI_CONNECT_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("HOME", str(tmp_path))
+        async with server.lifespan(mcp) as app:
+            for _ in range(3):
+                assert await app.anki.invoke("deckNames") == ["Default"]
+
+
 @needs_graphviz
 @pytest.mark.parametrize(
     "attribute",
@@ -1354,6 +1373,25 @@ async def test_notes_are_tagged_moved_and_suspended_and_undo_takes_it_back(clien
     assert "They stay as they are" in await fails(
         client, "organize_notes", note_ids=[first], remove_tags=["mcp::created"]
     )
+
+
+async def test_a_tag_goes_without_its_subtags(client: Client, anki: FakeAnki) -> None:
+    """Older versions of AnkiConnect take them off too."""
+    await add(client, "eins", tags=["Klausur", "klausur::2025", "Klausuren"])
+    [nid] = anki.notes
+
+    def tags() -> list[str]:
+        return sorted(tag for tag in anki.notes[nid]["tags"] if not tag.startswith("mcp::"))
+
+    text = await call(client, "organize_notes", note_ids=[nid], add_tags=["Klausur::2026"], remove_tags=["Klausur"])
+    assert tags() == ["Klausur::2026", "Klausuren", "klausur::2025"]
+    await call(client, "undo", batch_id=batch_id(text))
+    assert tags() == ["Klausur", "Klausuren", "klausur::2025"]
+
+    text = await call(client, "organize_notes", note_ids=[nid], add_tags=["Graphen"])
+    anki.addTags([nid], "Graphen::Dijkstra")  # the user's
+    await call(client, "undo", batch_id=batch_id(text))
+    assert tags() == ["Graphen::Dijkstra", "Klausur", "Klausuren", "klausur::2025"]
 
 
 async def test_a_note_listed_twice_counts_once(client: Client, anki: FakeAnki) -> None:
