@@ -986,8 +986,9 @@ def _replacer(r: ReplaceIn) -> tuple[re.Pattern[str], Callable[[re.Match[str]], 
 
     def expand(m: re.Match[str]) -> str:
         def group(g: re.Match[str]) -> str:
+            name = g[1] or g[2]
             try:
-                return m[int(g[1]) if g[1] else g[2]] or ""
+                return m[int(name) if name.isdigit() else name] or ""
             except (IndexError, KeyError):
                 raise ToolError(f"The replacement '{r.replacement}' refers to a group '{r.find}' lacks.") from None
 

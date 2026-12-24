@@ -46,7 +46,8 @@ def test_short_names_that_lost_their_backslash() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["for (i=0; i<n; i++)", "Wann gilt x<y?", "n<m bei A=b", "a<b && c>d", "a <b and c> d", "3</4", "a<!b", "Map<K,V>"],
+    ["for (i=0; i<n; i++)", "Wann gilt x<y?", "n<m bei A=b", "a<b && c>d", "a <b and c> d", "3</4", "a<!b", "Map<K,V>"]
+    + ["git switch <branch_name>", "SELECT <Schlüssel>", "while (a<b->size)"],
 )
 def test_a_less_than_sign_does_not_cut_the_card_off(text: str) -> None:
     fixed, repaired = repair(text)
@@ -201,6 +202,19 @@ def test_a_line_of_a_formula_may_begin_with_a_name_like_mid() -> None:
     assert repair("\\[a\nmid b \\\\\nabla f\\]") == ("\\[a\\nmid b \\\\\\nabla f\\]", ["\\nmid", "\\nabla"])
 
 
+def test_a_formula_may_be_only_a_negated_relation() -> None:
+    assert repair("Was heißt \\(\notin\\)?") == ("Was heißt \\(\\notin\\)?", ["\\notin"])
+    assert lint({"F": "\\[\nmid\\]"}) == ["F: a line break before 'mid' in a formula: was \\nmid meant?"]
+    assert repair("\\[\nmid\\]") == ("\\[\nmid\\]", [])
+
+
+def test_no_line_of_a_formula_is_empty() -> None:
+    lines = "\\[\\begin{aligned}\na &= b \\\\\n\nu &= 2 \\\\\n\ngeq c\n\\end{aligned}\\]"
+    fixed, repaired = repair(lines)
+    assert fixed == lines.replace("\ngeq", "\\ngeq") and repaired == ["\\ngeq"]
+    assert lint({"F": fixed}) == ["F: a line break before 'u' in a formula: was \\nu meant?"]
+
+
 def test_code_keeps_its_indentation() -> None:
     block = "<pre><code>    def area(self):\n        return 1<br>\n    x</code></pre>"
     assert line_breaks_to_html(f"Text\n{block}\nmehr\nEnde") == f"Text{block}mehr<br>Ende"
@@ -258,6 +272,10 @@ def test_lint_reads_clozes_like_anki() -> None:
         lint({"F": "{{c1::Paris::Stadt}} {{c2::a {{c3::b::c}}}} {{c4::std&#58;&#58;vector}} {{c5::std:<!-- -->:map}}"})
         == []
     )
+    assert "c2 hides only 'std'" in lint({"F": "{{c2::<code>std::map</code> {{c1::x::y}}}}"})[0]
+    ends = "F: c1 ends inside <code>: if that }} belongs to the answer, write }<!-- -->}"
+    assert lint({"F": "{{c1::<code>}}</code>}}"}) == [ends]
+    assert lint({"F": "{{c1::<code>}<!-- -->}</code>}} <pre>int {{c2::x}} = 1;</pre>"}) == []
     for slip in ("{{c2:Rom}}", "{c2::Rom}", "{{C2::Rom}}", "{{ c2::Rom}}"):
         [problem] = lint({"F": "{{c1::a}} " + slip})
         assert problem.endswith("is no cloze and stays on the card as text: write {{c2::...}}")
@@ -298,7 +316,10 @@ def test_lint_finds_markup_and_wording_slips() -> None:
     assert lint({"F": "Ein Satz — und noch einer"}) == [
         "F: a dash used as a pause, use a comma, a colon or two sentences"
     ]
-    assert lint({"F": "Seiten 3–5, <b>fett</b><br><ul><li>a</li></ul><pre><code>x</code></pre>"}) == []
+    assert lint({"F": "In HTML: <!-- Notiz -->"}) == [
+        "F: Anki does not show the comment '<!-- Notiz -->': as text, write &lt;!--"
+    ]
+    assert lint({"F": "Seiten 3–5, <b>fett</b><br><ul><li>a</li></ul><pre><code>x}<!-- -->}</code></pre>"}) == []
 
 
 def test_a_tag_over_several_lines_stays_one_tag() -> None:

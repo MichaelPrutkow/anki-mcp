@@ -121,20 +121,20 @@ _NEW_LINE = re.compile(  # after these a formula goes on in the next line
     r"(?:\\\\(?:\s*\[[^\]]*\])?|\\cr|\\h(?:dash)?line|"
     r"\\begin\{[^}]*\}(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{[^{}]*\})*\})?)$"
 )
-# These never begin a line of a formula: "mid" or "sim" there is a variable, not what is left of \nmid.
+# These never begin a line of a longer formula: "mid" or "sim" there is a variable, not what is left of \nmid.
 _RELATIONS = frozenset(
     ("ncong", "neq", "ngeq", "ngtr", "nleq", "nless", "nmid", "notin")
     + ("nparallel", "nprec", "nsim", "nsubseteq", "nsucc", "nsupseteq")
 )
 _RAW_LT = re.compile(r"<(?!br\s*/?>)", re.IGNORECASE)
 _VALUE = r"""\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)"""
-_ATTRIBUTE = r"""(?:\s+|(?<=["']))[\w:.-]+"""  # browsers need no space after a quoted value
+_ATTRIBUTE = r"""(?:\s+|(?<=["']))[a-z0-9_:.-]+"""  # browsers need no space after a quoted value
 # A complete tag, a formula, or a "<" that starts neither and so is meant as a character. A browser takes "<n; i++)"
-# for a tag and drops the rest of the field. Tags of one letter need values: "a <b and c> d" is none. Word leaves
-# "<![if ...]>" behind.
+# for a tag and drops the rest of the field. Tags of one letter need values: "a <b and c> d" is none, and neither are
+# "<Größe>" and the start of "<b->next". Word leaves "<![if ...]>" behind.
 _WHOLE_TAG = (
-    rf"(?P<tag><(?:!--|!\[|/[a-z][\w:-]*\s*>|[a-z](?:{_ATTRIBUTE}{_VALUE})*\s*/?>|"
-    rf"[a-z][\w:-]+(?:{_ATTRIBUTE}(?:{_VALUE})?)*\s*/?>))"
+    rf"(?P<tag><(?:!--|!\[|/[a-z][a-z0-9:-]*\s*>|[a-z](?:{_ATTRIBUTE}{_VALUE})*\s*/?>|"
+    rf"[a-z][a-z0-9:-]*[a-z0-9](?:{_ATTRIBUTE}(?:{_VALUE})?)*\s*/?>))"
 )
 _AFTER_AMPERSAND = r"&(?P<word>[a-z][a-z0-9]*;?)"
 _PIECE = re.compile(rf"{_WHOLE_TAG}|(?P<math>{_MATH.pattern})|{_AFTER_AMPERSAND}|<", re.DOTALL | re.IGNORECASE)
@@ -164,6 +164,8 @@ _MATH_IN_WORDS = re.compile(rf"(?<!\\)\$[^$]*\$|{_MATH.pattern}", re.DOTALL)
 def _in_mid_line(math: str, at: int) -> bool:
     """Whether the line break at this place interrupts a line of the formula. A "u", "e" or "i" after it then looks
     like what JSON left of \\nu, \\ne or \\ni."""
+    if math[:at].rstrip(" ").endswith("\n"):  # nobody leaves a line of a formula empty
+        return True
     before = math[:at].strip()
     return not _NEW_LINE.search(before) if before else not math.rstrip(" ").endswith("\n")
 
@@ -244,10 +246,12 @@ def repair(value: str, newlines: bool = True) -> tuple[str, list[str]]:
             return name in MACROS
         if m[0][0] == "\n" and not newlines:
             return False
+        if len(name) > 2 and name not in _RELATIONS:
+            return True
         math, at = m.string[2:-2], m.start() - 2
-        if len(name) < 3:  # nobody breaks the line of a formula in a sentence, but many break that of a displayed one
-            return m.string.startswith("\\(") and _in_mid_line(math, at)
-        return name not in _RELATIONS or bool(math[:at].strip()) and _in_mid_line(math, at)
+        # Nobody breaks the line of a formula in a sentence, but many break that of a displayed one.
+        in_sentence = m.string.startswith("\\(")
+        return _in_mid_line(math, at) and (in_sentence or len(name) > 2 and bool(math[:at].strip()))
 
     def restore(m: re.Match[str]) -> str:
         name = _LOST[m[0][0]] + m[1]
@@ -341,8 +345,9 @@ _TWICE = re.compile(r"([\^_])\s*(?:\{[^{}]*\}|\\[a-zA-Z]+|[^\s{}\\^_])\s*\1")  #
 _ROW_BREAK = "\\\\"  # two backslashes
 _CONTROL_LEFT = re.compile(r"[\x08\x0c\r\t]")
 _COMMAND = re.compile(r"\\(?!(?:eq)?ref\b)([a-zA-Z]+)")
-_SHORT_NAME = re.compile(r"\n([uei])(?![a-zA-Z])")
+_SHORT_NAME = re.compile(rf"\n([uei]|{'|'.join(sorted(name[1:] for name in _RELATIONS))})(?![a-zA-Z])")
 _HTML_TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>")
+_COMMENT = re.compile(r"<!--(?!\s*-->).*?(?:-->|$)", re.DOTALL)  # an empty one parts braces, see _close_clozes
 _ALLOWED_TAGS = ("br", "b", "i", "ul", "li", "pre", "code", "img")
 _DASH = re.compile(r"—| – ")
 _SINGLE_ROW = {"equation", "equation*"}
@@ -493,9 +498,9 @@ def _cloze_problems(value: str) -> list[str]:
             continue
         start = opened.pop()
         content = value[start.end() : token.start()]
-        if _CLOZE.search(content):  # the "::" in it is that of the cloze inside
-            continue
-        answer, colons, hint = content.partition("::")
+        if m := _OPEN_CODE.search(content):
+            problems.append(f"c{start[1]} ends inside <{m[1]}>: if that }}}} belongs to the answer, write }}<!-- -->}}")
+        answer, colons, hint = _filled_in(content).partition("::")  # clozes inside bring their own "::"
         hidden, shown = strip_html(answer), strip_html(hint)
         spaced = answer.endswith(" ") and hint.startswith(" ")
         in_code = spaced or _OPEN_CODE.search(answer) or _SCOPE.search(answer)
@@ -546,6 +551,8 @@ def lint(fields: dict[str, str]) -> list[str]:
         if tags:
             allowed = " ".join(_ALLOWED_TAGS)
             problems.append(f"{name}: <{'>, <'.join(tags)}> (keep to {allowed}; if it is meant as text, write &lt;)")
+        if m := _COMMENT.search(value):
+            problems.append(f"{name}: Anki does not show the comment '{truncate(m[0], 30)}': as text, write &lt;!--")
         if _DASH.search(text):
             problems.append(f"{name}: a dash used as a pause, use a comma, a colon or two sentences")
     return problems

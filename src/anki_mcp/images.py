@@ -472,7 +472,7 @@ def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
         if run.returncode != 0:
             raise ToolError("Graphviz error: " + errors)
         with Image.open(png) as img:
-            image = img.convert("RGB")
+            image = flatten(img)  # the source may ask for a transparent background
         return image, _node_boxes(json.loads(layout.read_text(encoding="utf-8", errors="replace")))
 
 

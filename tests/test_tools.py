@@ -535,6 +535,9 @@ async def test_replace_across_the_draft(client: Client) -> None:
     text = await call(client, "draft_edit", draft_id=draft, replace=[regex], echo=False)
     assert "changed #2" in text and "Front:" not in text
     assert "Front: \\(q_1\\) zu" in await call(client, "draft_show", draft_id=draft, cards=[2])
+    whole = {"find": r"Frage (\d)", "replacement": r"[\g<0>: \g<1>0]", "regex": True, "cards": [3]}
+    text = await call(client, "draft_edit", draft_id=draft, replace=[whole])
+    assert "Front: [Frage 2: 20] zu" in text
 
 
 async def test_replace_finds_the_text_as_it_is_shown(client: Client, anki: FakeAnki) -> None:

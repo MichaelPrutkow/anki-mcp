@@ -423,6 +423,13 @@ def test_a_brace_before_the_graph_opens_does_not_take_its_style() -> None:
         assert image.tobytes() == plain.tobytes() and same == labels, head
 
 
+@needs_graphviz
+def test_a_transparent_background_becomes_white() -> None:
+    plain, _ = images.render_dot("digraph { a -> b }")
+    for asked in ("bgcolor=transparent", 'graph [bgcolor="transparent"]'):
+        assert images.render_dot(f"digraph {{ {asked}; a -> b }}")[0].tobytes() == plain.tobytes()
+
+
 # --- Pictures ------------------------------------------------------------------------
 
 
