@@ -298,12 +298,13 @@ async def _parse_cards_text(a: App, text: str, note_type: str | None) -> list[Ca
 Sent = tuple[DraftCard, NoteType, dict[str, str]]  # a card, its note type and its fields as they go to Anki
 
 
-async def _refusals(a: App, sent: list[Sent], decks: set[str]) -> list[str]:
+async def _refusals(a: App, sent: list[Sent], decks: dict[str, int]) -> list[str]:
     """Why Anki would not take each of these cards. Empty for those it takes."""
     if not sent:
         return []
-    # Decks that do not exist yet are created by draft_commit. Anki's duplicate check is collection-wide anyway.
-    stand_in = "Default" if "Default" in decks else min(decks)
+    # Decks that do not exist yet are created by draft_commit. For their cards the default deck is asked, which has id 1
+    # and another name in every language. Anki's duplicate check is collection-wide anyway.
+    stand_in = next((name for name, deck_id in decks.items() if deck_id == 1), "Default")
     notes = [
         {
             "deckName": card.deck if card.deck in decks else stand_in,
@@ -328,11 +329,11 @@ async def _refusals(a: App, sent: list[Sent], decks: set[str]) -> list[str]:
 
 async def _check(
     a: App, cards: list[tuple[str, DraftCard]], others: list[DraftCard]
-) -> tuple[list[str], dict[str, str | None], set[str]]:
+) -> tuple[list[str], dict[str, str | None], dict[str, int]]:
     """Check new or changed cards against Anki and the rest of the draft. Normalizes field and deck names in place.
 
     Returns the errors, the decks that do not exist yet with an existing deck the name may have meant, and
-    the decks that exist.
+    the decks that exist with their ids.
     """
     errors: dict[str, list[str]] = {}  # per problem the cards that have it
 
@@ -347,7 +348,7 @@ async def _check(
             continue  # its note type is gone from Anki: draft_commit says so, the other cards are not held up
         seen.add((other.note_type, strip_html(other.fields.get(nt.fields[0], ""), names=True).lower()))
 
-    decks = set(await a.anki.invoke("deckNames"))
+    decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
     not_in_folder = {
         name
         for _, card in cards
@@ -406,7 +407,7 @@ async def _check(
         if reason:
             refuse(label, reason)
     new_decks = {}
-    for deck in sorted({card.deck for _, card in cards} - decks):
+    for deck in sorted({card.deck for _, card in cards} - decks.keys()):
         similar = similar_decks(deck, decks)
         new_decks[deck] = similar[0] if similar else None
     lines = []
@@ -1261,17 +1262,17 @@ async def draft_commit(
         wanted = set(cards or numbers_before)
         selected = [card for card in draft.cards if card.n in wanted]
         if confirm and selected:
-            decks = ", ".join(sorted({card.deck for card in selected}))
+            into = ", ".join(sorted({card.deck for card in selected}))
             await ask(
                 ctx,
                 "commit",
-                f"Add {count(len(selected), 'card')} from draft {draft_id} to Anki (deck {decks})? "
+                f"Add {count(len(selected), 'card')} from draft {draft_id} to Anki (deck {into})? "
                 "undo removes them again.",
                 about="".join(card.model_dump_json(exclude={"error"}) for card in selected),
             )
 
         await a.note_types.all(fresh=True)  # the user may have changed them in Anki since the cards were checked
-        decks = set(await a.anki.invoke("deckNames"))
+        decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
         images = {name for card in selected for value in card.fields.values() for name in local_images(value)}
         in_folder = sorted(name for name in images if a.images.has(name))
         stored = await upload_images(a, in_folder)
@@ -1318,7 +1319,7 @@ async def draft_commit(
                 a.journal.append({"batch_id": batch_id, "kind": "commit", "draft_id": draft_id, "cards": len(notes)})
                 draft.pending = Pending(batch_id=batch_id, sent={card.n: fields for card, _, fields in fresh})
                 a.drafts.save(draft)
-                new_decks = sorted({card.deck for card, _, _ in fresh} - decks)
+                new_decks = sorted({card.deck for card, _, _ in fresh} - decks.keys())
                 calls: list[tuple[str, dict[str, Any]]] = [("createDeck", {"deck": deck}) for deck in new_decks]
                 calls += [("addNote", {"note": note}) for note in notes]
                 calls.append(("findCards", {"query": f'"tag:{BATCH_PREFIX}{batch_id}"'}))

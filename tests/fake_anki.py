@@ -138,8 +138,6 @@ class FakeAnki:
 
     def addNote(self, note: dict[str, Any]) -> int:
         self._validate(note)
-        if note["deckName"] in self.filtered:
-            raise ValueError("Cannot add a note to a filtered deck")
         self._added += 1
         nid = self.clock * 1000 + self._added
         model = next(m for m in MODELS if m["name"] == note["modelName"])
@@ -334,6 +332,8 @@ class FakeAnki:
             raise ValueError(f"model was not found: {note['modelName']}")
         if self._spelled(note["deckName"]) not in self.decks:
             raise ValueError(f"deck was not found: {note['deckName']}")
+        if self._spelled(note["deckName"]) in self.filtered:
+            raise ValueError("Cannot add a note to a filtered deck.")
         first = model["flds"][0]["name"]
         value = note["fields"].get(first, "")
         if not _bare(value):

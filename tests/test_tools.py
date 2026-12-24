@@ -160,6 +160,14 @@ async def test_new_deck_is_created_on_commit(client: Client, anki: FakeAnki) -> 
     assert "Physics::Optics" in anki.decks
 
 
+async def test_a_new_deck_works_in_an_anki_in_another_language(client: Client, anki: FakeAnki) -> None:
+    """The default deck has another name there, and a filtered deck, which takes no new notes, may come before it."""
+    anki.decks = {"Benutzerdefiniertes Lernen": 5, "Math": 2, "Standard": 1}
+    anki.filtered = {"Benutzerdefiniertes Lernen"}
+    text = await call(client, "draft_add", cards=[BASIC], deck="Neu", note_type="Basic")
+    assert "Added 1 card to Anki (#1, deck Neu)" in await call(client, "draft_commit", draft_id=draft_id(text))
+
+
 async def test_formatting_slips_are_reported(client: Client) -> None:
     card = {"fields": {"Front": "Was ist D_{C,B}?", "Back": "{{c1::x}}}"}}
     text = await call(client, "draft_add", cards=[card], deck="Math", note_type="Basic")
@@ -1185,6 +1193,25 @@ async def test_cards_anki_adds_late_are_not_added_twice(
     assert "Added 1 card to Anki (#3," in again and "is finished and was deleted" in again
     assert sorted(number_of(anki, nid) or 0 for nid in anki.notes) == [1, 2, 3]
     assert "deleted 2 notes" in await call(client, "undo", batch_id=batch_id(text))
+
+
+@BOTH_PROTOCOLS
+async def test_a_late_card_counts_once_although_the_dialog_repeats_the_call(
+    anki: FakeAnki, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.setattr(drafts, "SETTLE_SECONDS", 0)
+    find = anki.findNotes
+    async with Client(mcp, mode=mode, elicitation_callback=Dialog(("accept", False), ("accept", False))) as client:
+        cards = [{"fields": {"Front": front, "Back": "b"}} for front in ("eins", "zwei")]
+        draft = draft_id(await call(client, "draft_add", cards=cards, deck="Math", note_type="Basic"))
+        anki.times_out_once = "addNote"
+        with monkeypatch.context() as m:
+            m.setattr(anki, "findNotes", lambda query: find(query)[:1] if "batch" in query else find(query))
+            text = await call(client, "draft_commit", draft_id=draft)
+        await call(client, "draft_add", cards=[{"fields": {"Front": "drei", "Back": "b"}}], draft_id=draft)
+        assert "#2 had been added" in await call(client, "draft_commit", draft_id=draft)
+        [line] = [line for line in (await call(client, "undo")).splitlines() if line.startswith(batch_id(text))]
+    assert line.endswith('draft_commit added 2 notes, first "eins"')
 
 
 async def test_a_cut_off_commit_waits_while_cards_still_appear(

@@ -580,8 +580,9 @@ def _named(notes: list[Any], key: str) -> str:
 def _described(batch: list[dict[str, Any]]) -> str:
     entry = batch[-1]
     if (kind := entry["kind"]) == "commit":
-        created = [note for one in batch for note in one.get("created", [])]
-        what = f"draft_commit added {_named(created, 'fields')}" if created else "draft_commit was cut off"
+        # By id: where a dialog makes draft_commit start again, what it logged before the question is there twice.
+        created = {_id(note): note for one in batch for note in one.get("created", [])}
+        what = f"draft_commit added {_named([*created.values()], 'fields')}" if created else "draft_commit was cut off"
     elif kind == "delete":
         what = f"deleted {_named(entry['deleted'], 'fields')}"
     elif kind == "styling":
