@@ -159,6 +159,20 @@ async def test_numbers_that_come_back_are_there_once(client: Client, anki: FakeA
     assert [number_of(anki, nid) for nid in (one, two, newest(anki))] == [1, 3, 2]
 
 
+async def test_a_number_that_comes_back_in_another_deck_is_there_once(client: Client, anki: FakeAnki) -> None:
+    await add(client, "eins", deck="Math")
+    await add(client, "zwei", deck="Bio")
+    first, second = sorted(anki.notes)
+    await call(client, "number_cards", deck="Math")
+    await call(client, "number_cards", deck="Bio")
+    off = batch_id(await call(client, "number_cards", deck="Math", remove=True))
+    anki.changeDeck([first], "Bio")
+    assert [number_of(anki, nid) for nid in (first, second)] == [None, 1]
+    text = await call(client, "undo", batch_id=off)
+    assert f"New card numbers in 'Bio', the old ones are taken by now: {first} is #2." in text
+    assert [number_of(anki, nid) for nid in (first, second)] == [2, 1]
+
+
 async def test_a_note_added_back_gets_the_next_number_if_its_own_is_taken(client: Client, anki: FakeAnki) -> None:
     await call(client, "number_cards", deck="Math")
     await add(client, "eins", "zwei")
@@ -192,9 +206,10 @@ async def test_a_commit_undone_in_two_steps_is_undone_again_after_one_came_back(
     batch = batch_id(text)
     anki.notes[min(anki.notes)]["studied"] = True
     first = await call(client, "undo", batch_id=batch)
-    assert "deleted 1 note" in first
-    assert "deleted 1 note" in await call(client, "undo", batch_id=batch, force=True)
-    assert "already undone" in await fails(client, "undo", batch_id=batch)
+    second = await call(client, "undo", batch_id=batch, force=True)
+    assert "deleted 1 note" in first and "deleted 1 note" in second
+    ways_back = f'undo("{batch_id(first)}") and undo("{batch_id(second)}") take that back.'
+    assert f"already undone. {ways_back}" in await fails(client, "undo", batch_id=batch)
     await call(client, "undo", batch_id=batch_id(first))
     [line] = [line for line in (await call(client, "undo")).splitlines() if line.startswith(batch)]
     assert "undone" not in line
@@ -455,7 +470,7 @@ async def test_an_undo_counts_even_if_anki_stops_answering_after_it(
         m.setattr(anki, "addNote", lambda note, add=anki.addNote: m.setattr(anki, "findNotes", busy) or add(note))
         undone = await call(client, "undo", batch_id=batch_id(text))
     assert "added 1 deleted note back" in undone
-    assert "Whether two cards have the same number now was not checked: findNotes: collection is busy" in undone
+    assert "empty decks were not checked any more: findNotes: collection is busy" in undone
     assert "already undone" in await fails(client, "undo", batch_id=batch_id(text))
     assert len(anki.notes) == 1
 
@@ -806,6 +821,17 @@ async def test_undo_waits_for_the_profile_with_the_notes(client: Client, anki: F
     assert not anki.notes
 
 
+async def test_deleted_notes_come_back_only_in_their_profile(client: Client, anki: FakeAnki) -> None:
+    await add(client, "eins")
+    deleted = batch_id(await call(client, "delete_notes", note_ids=[*anki.notes]))
+    anki.profiles.reverse()
+    text = await fails(client, "undo", batch_id=deleted)
+    assert "in the Anki profile 'User 1', but 'User 2' is open, so nothing was added back" in text
+    assert not anki.notes
+    anki.profiles = ["User 1a", "User 2"]  # it was only renamed
+    assert "added 1 deleted note back" in await call(client, "undo", batch_id=deleted)
+
+
 async def test_undo_of_switching_on_names_the_numbers_given_since(client: Client, anki: FakeAnki) -> None:
     anki.add_user_note("eins", "b")
     text = await call(client, "number_cards", deck="Math")
@@ -820,9 +846,14 @@ async def test_a_note_moved_on_by_the_user_keeps_deck_and_number(client: Client,
     await add(client, "b1", deck="Default")
     await add(client, "a1", "a2", deck="Math")
     _, one, two = sorted(anki.notes)
-    text = await call(client, "organize_notes", note_ids=[one, two], deck="Default")
+    moved = batch_id(await call(client, "organize_notes", note_ids=[one, two], deck="Default"))
     anki.changeDeck([two], "Default::Später")
-    text = await call(client, "undo", batch_id=batch_id(text))
+    text = await call(client, "undo", batch_id=moved)
     assert "1 card back in Math, card numbers as before. 1 card stays where it is, it was moved on since." in text
     assert (number_of(anki, one), number_of(anki, two)) == (1, 3)
     assert anki.notes[two]["deck"] == "Default::Später"
+
+    anki.changeDeck([two], "Default")  # back to where the plugin had put it
+    assert "1 card back in Math, card numbers as before." in await call(client, "undo", batch_id=moved)
+    assert (number_of(anki, two), anki.notes[two]["deck"]) == (2, "Math")
+    assert (await fails(client, "undo", batch_id=moved)).endswith("was already undone.")

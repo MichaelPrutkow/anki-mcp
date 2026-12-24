@@ -218,7 +218,10 @@ async def remove_notes(a: App, infos: list[dict[str, Any]], **about: Any) -> Rem
         for info in infos
     ]
     used = {name: ids[name] for name in set(decks.values()) if name in ids}
-    with journaled(a, {"kind": "delete", "deleted": kept, "deck_ids": used, **about}) as batch_id:
+    entry = {"kind": "delete", "deleted": kept, "deck_ids": used, **about}
+    with suppress(AnkiError):  # AnkiConnect from before July 2024 does not know it
+        entry["profile"] = await a.anki.invoke("getActiveProfile")
+    with journaled(a, entry) as batch_id:
         result, after = await a.anki.multi([("deleteNotes", {"notes": note_ids}), ("notesInfo", {"notes": note_ids})])
         if isinstance(after, AnkiError):
             raise after

@@ -2,10 +2,11 @@
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -40,7 +41,7 @@ class History:
 
     def __init__(self, entries: list[dict[str, Any]]):
         self.batches: dict[str, list[dict[str, Any]]] = {}  # batch id -> its entries, oldest first
-        self.redo: dict[str, str] = {}  # batch id -> the batch that brings back what its last undo took
+        self.redo: dict[str, list[str]] = {}  # batch id -> the batches that bring back what its undos took
         self._left: dict[str, set[int]] = {}
         self._notes: dict[int, int] = {}
         self._cards: dict[int, int] = {}
@@ -82,8 +83,10 @@ class History:
         batch_id = undo["undo_of"]
         left = {*undo.get("kept", []), *undo.get("failed", [])}
         done = self.left(batch_id) - {self.note(nid) for nid in left}
-        self._left[batch_id], self.redo[batch_id] = left, undo.get("as", "")
+        self._left[batch_id] = left
+        self.redo.setdefault(batch_id, [])
         if redo := undo.get("as"):
+            self.redo[batch_id].append(redo)
             self._left[redo] = self.left(redo) | done  # with the notes that were as before already
         # An undo of an undo: the batch before it did all this again. And one of that takes it back again, and so on.
         again = True
@@ -132,7 +135,7 @@ class Outcome:
     problems: list[str] = field(default_factory=list)  # what went wrong with those
     record: dict[str, Any] = field(default_factory=dict)  # what else the journal needs to know
     nothing: bool = False  # nothing was there to take back. The undo of a later batch may bring it back
-    arrived: tuple[Iterable[str], str] | None = None  # decks into which notes came back, and a search for these notes
+    then: list[Callable[[], Awaitable[str]]] = field(default_factory=list)  # to do afterwards, and to tell about
 
 
 def _id(note: dict[str, Any] | int) -> int:
@@ -148,7 +151,8 @@ def _nothing_there(batch_id: str, history: History) -> ToolError:
             "another profile is open in Anki."
         )
     but = ", except notes that are not in Anki now" if left else ""
-    again = f' undo("{redo}") takes that back.' if (redo := history.redo[batch_id]) else ""
+    redo = [f'undo("{redo}")' for redo in history.redo[batch_id] if history.left(redo)]
+    again = f" {' and '.join(redo)} {'takes' if len(redo) == 1 else 'take'} that back." if redo else ""
     return ToolError(f"Batch {batch_id} was already undone{but}.{again}")
 
 
@@ -205,7 +209,7 @@ async def _undo_commit(ctx: Ctx, batch_id: str, history: History, force: bool) -
         outcome.message += f' undo("{removed.batch_id}") adds {them} back, without the review history.'
         outcome.failed = removed.left
         outcome.problems = [f"{nid}: not deleted ({removed.reason})" for nid in removed.left]
-        outcome.message += await _empty_decks(a, removed.decks)
+        outcome.then.append(partial(_empty_decks, a, removed.decks))
     if kept:
         outcome.message += (
             f" Left alone because they were studied or changed since: {sorted(kept)}. undo with force=true deletes "
@@ -245,6 +249,13 @@ def _content(note_type: str, fields: dict[str, str]) -> tuple[Any, ...]:
 
 async def _undo_delete(a: App, batch_id: str, entry: dict[str, Any], history: History) -> Outcome:
     """Add deleted notes back as new notes: same fields, tags, decks and suspension, but no review history."""
+    if profile := entry.get("profile"):  # unlike other changes, this one could be undone in the wrong collection
+        active = await a.anki.invoke("getActiveProfile")
+        if active != profile and profile in await a.anki.invoke("getProfiles"):  # not just renamed
+            raise ToolError(
+                f"Batch {batch_id} deleted these notes in the Anki profile '{profile}', but '{active}' is open, so "
+                "nothing was added back. Ask the user to switch the profile, then call this again."
+            )
     left = history.left(batch_id)
     notes = [note for note in entry["deleted"] if history.note(note["note_id"]) in left]
     # Notes still there, because Anki never deleted them or an undo whose answer got lost added them back already.
@@ -297,11 +308,6 @@ async def _undo_delete(a: App, batch_id: str, entry: dict[str, Any], history: Hi
     message = f"Undid batch {batch_id}: added {added} back, without review history."
     if already:
         message += f" {count(already, 'note')} of the batch {'is' if already == 1 else 'are'} in Anki already."
-    places = {deck for note in back for deck in (note["deck"], *(card["deck"] for card in note.get("cards", [])))}
-    arrived = (
-        [_named_now(decks, deck) for deck in places],
-        f"nid:{','.join(str(now[note['note_id']]) for note in back)}",
-    )
     problems = []
     for note, reason in failed[:MAX_SHOWN]:
         content = [f"  {name}: {value}" for name, value in note["fields"].items() if value]
@@ -310,7 +316,12 @@ async def _undo_delete(a: App, batch_id: str, entry: dict[str, Any], history: Hi
         problems.append(f"and {len(failed) - MAX_SHOWN} more")
     record = {"new_notes": [(old, new) for old, new in now.items() if old != new], "new_cards": cards}
     failures = [note["note_id"] for note, _ in failed]
-    return Outcome(message, failed=failures, problems=problems, record=record, arrived=arrived if back else None)
+    outcome = Outcome(message, failed=failures, problems=problems, record=record)
+    if back:
+        places = {deck for note in back for deck in (note["deck"], *(card["deck"] for card in note.get("cards", [])))}
+        arrived = f"nid:{','.join(str(now[note['note_id']]) for note in back)}"
+        outcome.then.append(partial(numbers_apart, a, [_named_now(decks, deck) for deck in places], arrived))
+    return outcome
 
 
 async def _restore_cards(
@@ -359,21 +370,49 @@ async def _undo_update(ctx: Ctx, batch_id: str, entry: dict[str, Any], history: 
     if gone := [update["note_id"] for update, info in zip(updates, infos, strict=True) if not info]:
         outcome.message += f" {count(len(gone), 'note')} no longer in Anki."
         outcome.failed += gone  # the undo of a deletion may bring them back
-    after = a.numbering.state(switched["deck_id"]) if switched else None
-    if switched and before != after and not switched["on"]:  # numbered again: others may have come in meanwhile
-        # Its own are the notes that have their number from then, or got it back just now.
-        own = [i["noteId"] for u, i in there if (now := numbering.find(i)) is None or now[1] in numbers_of(u["before"])]
-        ids: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
-        for name in [name for name, deck_id in ids.items() if deck_id == switched["deck_id"]]:
-            outcome.arrived = [name], f"{deck_query(name)} -nid:{','.join(map(str, own)) or 0}"
-    elif back := [i for u, i in there if numbers_of(u["before"]) and not numbering.find(i)]:
-        # They have their numbers again, but the deck may have been numbered anew since.
-        decks = await home_decks(a, [card for info in back for card in info["cards"]])
-        outcome.arrived = decks.values(), f"nid:{','.join(str(info['noteId']) for info in back)}"
-    if before == after and not (outcome.record or outcome.kept or outcome.failed):
+    if switched and before == a.numbering.state(switched["deck_id"]):
+        switched = None
+    if not (switched or outcome.record or outcome.kept or outcome.failed):
         message = f"Nothing of batch {batch_id} is left to undo: its notes are as they were before it."
         return Outcome(message, nothing=True)
+    if switched and switched["on"]:
+        outcome.then.append(partial(_still_numbered, a, switched["deck_id"]))
+    elif switched or any(numbers_of(update["before"]) for update, _ in there):
+        outcome.then.append(partial(_numbers_back, a, there, switched["deck_id"] if switched else 0))
     return outcome
+
+
+async def _still_numbered(a: App, deck_id: int) -> str:
+    """After the numbers of a series were switched off again: names the notes that got theirs in another way."""
+    decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+    deck = next((name for name, known in decks.items() if known == deck_id), None)
+    left = len(await a.anki.invoke("findNotes", query=numbering.numbered_query(deck))) if deck else 0
+    if not left:
+        return ""
+    keep = "keeps its number" if left == 1 else "keep their numbers"
+    return (
+        f" New cards of '{deck}' get no number any more, but {count(left, 'note')} {keep}: number_cards with "
+        "remove=true takes the numbers off."
+    )
+
+
+async def _numbers_back(a: App, there: list[tuple[dict[str, Any], dict[str, Any]]], deck_id: int) -> str:
+    """After notes (what the batch did to each, and what Anki had before the undo) got their numbers back: another card
+    may have the same by now. The deck is the one that is numbered again, or 0."""
+    said, deck = "", ""
+    if deck_id:  # others may have come in meanwhile, or got a number since
+        ids: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+        deck = next((name for name, known in ids.items() if known == deck_id), "")
+        # Its own are the notes that have their number from then, or got it back just now.
+        own = [i["noteId"] for u, i in there if (now := numbering.find(i)) is None or now[1] in numbers_of(u["before"])]
+        if deck:
+            said = await numbers_apart(a, [deck], f"{deck_query(deck)} -nid:{','.join(map(str, own)) or 0}")
+    if back := [info for update, info in there if numbers_of(update["before"]) and not numbering.find(info)]:
+        # They may be in another series now, or theirs was numbered anew.
+        decks = await home_decks(a, [card for info in back for card in info["cards"]])
+        others = {numbering.series_of(name) for name in decks.values()} - {deck}
+        said += await numbers_apart(a, others, f"nid:{','.join(str(info['noteId']) for info in back)}")
+    return said
 
 
 async def _restore_fields(
@@ -415,7 +454,6 @@ async def _restore_fields(
             "changed in between is gone then; another undo brings it back.",
             about=json.dumps(updated(planned)),
         )
-    note = ""
     async with a.numbering.lock() if switched else nullcontext():
         about: dict[str, Any] = {}
         if switched and switched["on"] == (a.numbering.get(switched["deck_id"]) is not None):
@@ -425,11 +463,11 @@ async def _restore_fields(
             switched = None
         redo, saved, problems = await change_fields(a, planned, undo_of=batch_id, **about) if planned else ("", [], [])
         if switched:
-            note = await _switch_back(a, switched)
+            a.numbering.set(switched["deck_id"], switched["highest"])
     outcome.record |= {"as": redo} if redo else {}
     outcome.failed += [nid for nid, _, _ in planned if nid not in set(saved)]
     outcome.problems += problems
-    outcome.message = f"Undid batch {batch_id}: restored {count(len(saved), 'note')}.{note}"
+    outcome.message = f"Undid batch {batch_id}: restored {count(len(saved), 'note')}."
     if redo and saved:
         outcome.message += (
             f' undo("{redo}") {"brings back what was changed since" if overwritten else "takes that back"}.'
@@ -440,24 +478,6 @@ async def _restore_fields(
             "too: ask the user first."
         )
     return outcome
-
-
-async def _switch_back(a: App, switched: dict[str, Any]) -> str:
-    """Switch the numbers of a series on or off again. Call it under numbering.lock()."""
-    deck_id = switched["deck_id"]
-    a.numbering.set(deck_id, switched["highest"])
-    if not switched["on"]:
-        return ""
-    decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
-    deck = next((name for name, known in decks.items() if known == deck_id), None)
-    left = len(await a.anki.invoke("findNotes", query=numbering.numbered_query(deck))) if deck else 0
-    if not left:
-        return ""
-    keep = "keeps its number" if left == 1 else "keep their numbers"
-    return (
-        f" New cards of '{deck}' get no number any more, but {count(left, 'note')} {keep}: number_cards with "
-        "remove=true takes the numbers off."
-    )
 
 
 async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history: History) -> Outcome:
@@ -509,10 +529,12 @@ async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history
     if numbered:  # the notes got a number of the deck they were moved to
         back = [(update, infos[nid]) for nid, update in numbered.items() if nid in infos and nid not in stayed]
         outcome = await _restore_fields(ctx, batch_id, back)
+        outcome.record.pop("as", None)  # that batch brings back the numbers, but neither the tags nor the move
         done.append("card numbers as before")
     outcome.message = f"Undid batch {batch_id}: {', '.join(done) or 'nothing was left to take back'}."
     if returned:
-        outcome.arrived = returned, f"cid:{','.join(str(card) for back in returned.values() for card in back)}"
+        arrived = f"cid:{','.join(str(card) for back in returned.values() for card in back)}"
+        outcome.then.append(partial(numbers_apart, a, returned, arrived))
     if moved_on:
         stay = "stays where it is, it was" if len(moved_on) == 1 else "stay where they are, they were"
         outcome.message += f" {count(len(moved_on), 'card')} {stay} moved on since."
@@ -521,7 +543,7 @@ async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history
     # The user may put the first back, and the undo of a deletion the others. Then undo works for these.
     outcome.failed += [*moved_on, *stayed, *gone, *(nid for nid in notes if nid not in infos)]
     if target:
-        outcome.message += await _empty_decks(a, {target})
+        outcome.then.append(partial(_empty_decks, a, {target}))
     return outcome
 
 
@@ -658,11 +680,11 @@ async def _undo(ctx: Ctx, batch_id: str, history: History, force: bool) -> str:
         return outcome.message
     left = {"kept": sorted(set(outcome.kept)), "failed": sorted(set(outcome.failed))}
     a.journal.append({"kind": "undo", "undo_of": batch_id, **left, **outcome.record})
-    if outcome.arrived:  # only now: the journal has to know of an undo that is done, whatever happens here
-        try:
-            outcome.message += await numbers_apart(a, *outcome.arrived)
-        except AnkiError as exc:
-            outcome.message += f" Whether two cards have the same number now was not checked: {exc}"
+    try:  # only now: the journal has to know of an undo that is done, whatever happens here
+        for step in outcome.then:
+            outcome.message += await step()
+    except AnkiError as exc:
+        outcome.message += f" Card numbers and empty decks were not checked any more: {exc}"
     if outcome.problems:
         outcome.message += " Not undone, call undo again for these once the cause is gone:"
     return "\n".join([outcome.message, *outcome.problems])

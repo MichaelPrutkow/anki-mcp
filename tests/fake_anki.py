@@ -31,6 +31,7 @@ MODELS = [
 
 class FakeAnki:
     def __init__(self) -> None:
+        self.profiles = ["User 1", "User 2"]  # the first is open
         self.decks = {"Default": 1, "Math": 2, "Math::Analysis": 3}
         self.filtered: set[str] = set()  # decks that borrow cards, like those of Custom Study
         self.notes: dict[int, dict[str, Any]] = {}
@@ -77,6 +78,12 @@ class FakeAnki:
 
     def version(self) -> int:
         return 6
+
+    def getProfiles(self) -> list[str]:
+        return self.profiles
+
+    def getActiveProfile(self) -> str:
+        return self.profiles[0]
 
     def multi(self, actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [self.call(action) for action in actions]
