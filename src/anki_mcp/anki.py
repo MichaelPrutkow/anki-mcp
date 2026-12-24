@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
+from anki_mcp.text import nfc
+
 API_VERSION = 6
 LAUNCH_WAIT_SECONDS = 30
 
@@ -41,8 +43,11 @@ class AnkiClient:
         self._http = http
         self._url = url
         self._launch_lock = asyncio.Lock()
+        # AnkiConnect works on one request at a time and refuses a connection when more than five are waiting.
+        self._turn = asyncio.Semaphore(3)
 
-    async def invoke(self, action: str, *, timeout: float = 30.0, **params: Any) -> Any:
+    # AnkiConnect waits up to 30 seconds for a busy collection and then says what it waited for: listen longer than that.
+    async def invoke(self, action: str, *, timeout: float = 40.0, **params: Any) -> Any:
         body = await self._request({"action": action, "version": API_VERSION, "params": params}, timeout)
         return _unwrap(action, body)
 
@@ -59,10 +64,12 @@ class AnkiClient:
         return out
 
     async def _request(self, payload: dict[str, Any], timeout: float) -> Any:
-        try:
-            return await self._send(payload, timeout)
-        except httpx.ConnectError:
-            await self._ensure_running()
+        for _ in range(3):  # refused: Anki is not running, or other Claude sessions keep it busy
+            try:
+                return await self._send(payload, timeout)
+            except httpx.ConnectError:
+                await asyncio.sleep(0.2)
+        await self._ensure_running()
         try:
             return await self._send(payload, timeout)
         except httpx.ConnectError:
@@ -70,7 +77,8 @@ class AnkiClient:
 
     async def _send(self, payload: dict[str, Any], timeout: float) -> Any:
         try:
-            response = await self._http.post(self._url, json=payload, timeout=timeout)
+            async with self._turn:
+                response = await self._http.post(self._url, json=payload, timeout=timeout)
         except httpx.TimeoutException:
             raise AnkiTimeout(
                 "Anki did not answer in time. Usually a dialog window is open in Anki: ask the user to close it."
@@ -86,7 +94,7 @@ class AnkiClient:
 
     async def _ensure_running(self) -> None:
         async with self._launch_lock:
-            if await self._is_up():
+            if await self._is_ready():
                 return
             not_running = (
                 f"AnkiConnect does not answer at {self._url}. Ask the user to start Anki and to check that the "
@@ -109,65 +117,135 @@ class AnkiClient:
                 )
             else:
                 raise AnkiError(not_running)
-            for _ in range(LAUNCH_WAIT_SECONDS):
+            deadline = time.monotonic() + LAUNCH_WAIT_SECONDS
+            while time.monotonic() < deadline:
                 await asyncio.sleep(1)
-                if await self._is_up():
+                if await self._is_ready():
                     return
             raise AnkiError(
-                "Anki was started, but AnkiConnect does not answer. Either a window is waiting in Anki "
+                "Anki was started, but AnkiConnect does not reach a collection. Either a window is waiting in Anki "
                 "(for example the profile chooser) or the AnkiConnect add-on is not installed."
             )
 
-    async def _is_up(self) -> bool:
+    async def _is_ready(self) -> bool:
+        """Whether the collection is open. AnkiConnect answers "version" before that, at the profile chooser too."""
         try:
-            await self._send({"action": "version", "version": API_VERSION}, timeout=2.0)
+            _unwrap("", await self._send({"action": "deckNames", "version": API_VERSION}, timeout=2.0))
             return True
         except (httpx.HTTPError, AnkiError):
             return False
 
 
+def folded(name: str) -> str:
+    """A deck name for comparing. Anki ignores case ("STRASSE" is "Straße"), and nobody sees which kind of space a
+    name has."""
+    return " ".join(name.casefold().split())
+
+
 def similar_decks(name: str, decks: Iterable[str]) -> list[str]:
     """Existing decks a missing deck name probably means: the same last part ('3 Semester::GDB' -> 'GDB'),
     or a close spelling."""
-    want = name.strip().strip(":").lower()
+    want = folded(name).strip(": ")
     leaf = want.rsplit("::", 1)[-1]
-    by_lower = {d.lower(): d for d in decks}
-    same_leaf = sorted((d for low, d in by_lower.items() if low.rsplit("::", 1)[-1] == leaf), key=len)
+    known = {folded(d): d for d in decks}
+    same_leaf = sorted((d for key, d in known.items() if key.rsplit("::", 1)[-1] == leaf), key=len)
     if same_leaf:
         return same_leaf[:3]
-    return [by_lower[d] for d in difflib.get_close_matches(want, list(by_lower), n=3, cutoff=0.75)]
+    return [known[key] for key in difflib.get_close_matches(want, list(known), n=3, cutoff=0.75)]
+
+
+_DECK_EDGE = re.compile(r"^[\s:]+|[\s:]+$")
+_DECK_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def canonical_deck(name: str, decks: Iterable[str]) -> str:
-    """The name as Anki will read it. Anki ignores case in deck names: 'math::New' goes into 'Math' if that
-    exists. So the longest part of the path that exists is spelled the way the collection spells it."""
-    by_lower = {d.lower(): d for d in decks}
-    parts = name.strip().split("::")
+    """The name as Anki will store it. Empty if it names no deck.
+
+    Anki drops spaces around '::' and control characters. It ignores case: 'math::New' goes into 'Math' if that
+    exists, so the longest part of the path that exists is spelled the way the collection spells it. An empty part
+    ('Math::') is left out here; Anki would call it 'blank'.
+    """
+    known = {folded(d): d for d in decks} | {d: d for d in decks}
+    cleaned = (_DECK_EDGE.sub("", _DECK_CONTROL.sub("", part)) for part in nfc(name).split("::"))
+    parts = [part for part in cleaned if part]
     for end in range(len(parts), 0, -1):
-        known = by_lower.get("::".join(parts[:end]).lower())
-        if known:
-            return "::".join([known, *parts[end:]])
-    return name.strip()
+        path = "::".join(parts[:end])
+        if there := known.get(path) or known.get(folded(path)):
+            return "::".join([there, *parts[end:]])
+    return "::".join(parts)
+
+
+def canonical_tag(tag: str) -> str:
+    """The tag as Anki will store it. It cannot contain spaces, so "Kapitel 3" becomes "Kapitel_3". Empty parts
+    ("Kapitel::") are left out; Anki would call them "blank"."""
+    return "::".join(part for part in "_".join(nfc(tag).split()).split("::") if part.strip("_"))
+
+
+_ODD_SPACE = re.compile(r"[^\S ]")
+
+
+def search_term(key: str, value: str) -> str:
+    """An Anki search like "deck:Math". Quoted and escaped, so spaces, '_' and '*' in the value mean themselves. A
+    no-break space or its like, which no search finds, becomes "_", which stands for any character."""
+    for char in ("\\", '"', "*", "_"):
+        value = value.replace(char, "\\" + char)
+    return f'"{key}:{_ODD_SPACE.sub("_", value)}"'
 
 
 def deck_query(name: str) -> str:
-    """Anki search for a deck and its subdecks. Quoted and escaped, so spaces, '_' and '*' mean themselves."""
-    for char in ("\\", '"', "*", "_"):
-        name = name.replace(char, "\\" + char)
-    return f'"deck:{name}"'
+    """Anki search for a deck and its subdecks."""
+    return search_term("deck", name)
+
+
+_DECK_TERM = re.compile(r'(?<!-)"deck:((?:[^"\\]|\\.)*)"|(?<![-\w])deck:"((?:[^"\\]|\\.)*)"|(?<![-\w])deck:([^\s"()]+)')
+
+
+async def no_match(anki: AnkiClient, what: str, query: str) -> str:
+    """What to say when a search finds nothing. Anki refuses a search it cannot read, so mostly a name is not right."""
+    answer = f"No {what} match '{query}'."
+    decks = {folded(name): name for name in await anki.invoke("deckNames")}
+    for quoted, half_quoted, bare in _DECK_TERM.findall(query):
+        name = re.sub(r"\\(.)", r"\1", quoted or half_quoted or bare)
+        known = decks.get(folded(name))
+        if known and _ODD_SPACE.search(known) and deck_query(known) not in query:
+            return f"{answer} The space in that deck's name is not a usual one: search for {deck_query(known)}."
+        if known or name.lower() in ("current", "filtered") or "*" in name:
+            continue
+        similar = similar_decks(name, decks.values())
+        similar += [deck for key, deck in decks.items() if folded(name) in key and deck not in similar]
+        meant = f" Did you mean {' or '.join(deck_query(deck) for deck in similar[:3])}?" if similar else ""
+        return f"{answer} There is no deck '{name}'.{meant}"
+    return answer
+
+
+_BUSY = "Anki is busy, probably still syncing. Wait a moment and call this again."
+_IN_EDITOR = (
+    "Anki refuses this while a window with an editor is open. Ask the user to close it (Browse, Add or Edit), then "
+    "call this again."
+)
+# What AnkiConnect answers when the user or time has to help, and what to tell Claude.
+_TELLING = {
+    "api key": "AnkiConnect is set up to require an API key, which this plugin does not use. Ask the user to clear "
+    "apiKey in Anki under Tools > Add-ons > AnkiConnect > Config and restart Anki.",
+    "collection is not available": "Anki is running, but no collection is open. Ask the user to choose their profile "
+    "in Anki's window, or to wait until Anki has finished starting, and then call this again.",
+    "operation is active": _BUSY,
+    "active collection operation": _BUSY,
+    "editor did not save": _IN_EDITOR,
+    "close the affected editor": _IN_EDITOR,
+    "close editors": _IN_EDITOR,
+    "auth not configured": "Anki is not logged in to AnkiWeb. Ask the user to click Sync in Anki's main window and to "
+    "log in there.",
+}
 
 
 def _unwrap(action: str, body: Any) -> Any:
     if not isinstance(body, dict) or "result" not in body or "error" not in body:
         raise AnkiError(f"{action}: unexpected response from AnkiConnect")
-    if body["error"] is not None:
-        if "api key" in str(body["error"]).lower():
-            raise AnkiError(
-                f"{action}: AnkiConnect is set up to require an API key, which this plugin does not use. Ask the user "
-                "to clear apiKey in Anki under Tools > Add-ons > AnkiConnect > Config and restart Anki."
-            )
-        raise AnkiError(f"{action}: {body['error']}")
-    return body["result"]
+    if body["error"] is None:
+        return body["result"]
+    error = str(body["error"])
+    raise AnkiError(next((told for sign, told in _TELLING.items() if sign in error.lower()), f"{action}: {error}"))
 
 
 Kind = Literal["basic", "cloze", "io"]
@@ -229,29 +307,38 @@ class NoteType:
 
 
 class NoteTypes:
-    """The collection's note types, cached for five minutes."""
+    """The collection's note types, cached for a moment: a tool call asks for them many times."""
 
     def __init__(self, anki: AnkiClient):
         self._anki = anki
         self._cache: dict[str, NoteType] = {}
-        # None until the first load. Not 0.0: time.monotonic() counts from boot, so in the first five minutes after
-        # starting the computer a cache "loaded at 0.0" would look fresh and never load.
+        # None until the first load. Not 0.0: time.monotonic() counts from boot, so right after the computer started
+        # a cache "loaded at 0.0" would look fresh and never load.
         self._loaded_at: float | None = None
 
-    def _stale(self) -> bool:
-        return self._loaded_at is None or time.monotonic() - self._loaded_at > 300
+    def _older_than(self, seconds: float) -> bool:
+        return self._loaded_at is None or time.monotonic() - self._loaded_at > seconds
 
-    async def all(self) -> list[NoteType]:
-        if self._stale():
+    async def all(self, *, fresh: bool = False) -> list[NoteType]:
+        if fresh or self._older_than(30):
             await self._reload()
         return list(self._cache.values())
 
     async def get(self, name: str) -> NoteType:
-        if name not in self._cache or self._stale():
+        # A name that is missing may be new in Anki, but fifty cards with the same slip must not load it fifty times.
+        if self._older_than(30 if name in self._cache else 2):
             await self._reload()
         if name not in self._cache:
             raise AnkiError(f"Note type '{name}' does not exist. Available: {', '.join(sorted(self._cache))}")
         return self._cache[name]
+
+    async def of(self, info: dict[str, Any]) -> NoteType:
+        """The note type of a note (as notesInfo returns it), up to date even if its fields were just renamed."""
+        nt = await self.get(info["modelName"])
+        if set(nt.fields) != set(info["fields"]):
+            await self._reload()
+            nt = await self.get(info["modelName"])
+        return nt
 
     async def _reload(self) -> None:
         names = await self._anki.invoke("modelNames")

@@ -25,7 +25,7 @@ from mcp import types
 from mcp.client import Client
 from PIL import Image, ImageDraw
 
-from anki_mcp import collection, drafts, images, numbering, stats, youtube  # noqa: F401  importing registers the tools
+from anki_mcp import collection, drafts, images, numbering, stats, undo, youtube  # noqa: F401  importing registers the tools
 from anki_mcp.server import mcp
 
 pytestmark = [
@@ -221,7 +221,7 @@ async def test_cards_with_a_picture_reach_a_new_deck_and_undo_takes_them_out(
     assert box.deck not in await box.anki("deckNames")  # a draft changes nothing
 
     added = await call(client, "draft_commit", draft_id=draft_id(text))
-    assert "Added 3 cards to Anki" in added and "is finished and was deleted" in added, added
+    assert "Added 3 notes (4 cards) to Anki" in added and "is finished and was deleted" in added, added
     assert dialog.messages and dialog.messages[0].startswith("Add 3 cards from draft"), dialog.messages
     lines, picture, cloze = await box.notes()
     assert value(lines, "Back") == "eins<br>zwei"
@@ -277,7 +277,7 @@ async def test_notes_are_changed_organized_and_deleted_and_undo_takes_it_back(
         client,
         "organize_notes",
         note_ids=[first, second],
-        add_tags=[f"{TAG}::exam {TAG}::hard"],
+        add_tags=[f"{TAG}::exam", f"{TAG}::very hard"],
         remove_tags=[TAG],
         deck=f"{box.deck.lower()}::Klausur",
         suspend=True,
@@ -288,9 +288,9 @@ async def test_notes_are_changed_organized_and_deleted_and_undo_takes_it_back(
     for note in (one, two):
         assert await box.decks_of(note) == [f"{box.deck}::Klausur"]
         assert await box.anki("areSuspended", cards=note["cards"]) == [True]
-        assert {tag for tag in note["tags"] if not tag.startswith("mcp::")} == {f"{TAG}::exam", f"{TAG}::hard"}
+        assert {tag for tag in note["tags"] if not tag.startswith("mcp::")} == {f"{TAG}::exam", f"{TAG}::very_hard"}
     assert await box.decks_of(three) == [box.deck] and TAG in three["tags"]
-    assert "nothing changed" in await call(client, "organize_notes", note_ids=[first], add_tags=[f"{TAG}::hard"])
+    assert "nothing changed" in await call(client, "organize_notes", note_ids=[first], add_tags=[f"{TAG}::very hard"])
 
     await call(client, "undo", batch_id=batch_id(organized))
     for note in (await box.notes())[:2]:
@@ -314,13 +314,24 @@ async def test_notes_are_changed_organized_and_deleted_and_undo_takes_it_back(
     assert "restored 1 note" in await call(client, "undo", batch_id=batch_id(forced))
     assert value((await box.notes())[-1], "Back") == "alt"
 
-    deleted = await call(client, "delete_notes", note_ids=[second])
-    assert "Deleted 1 note" in deleted and dialog.messages[-1].startswith("Delete 1 note from Anki?"), deleted
-    assert len(await box.notes()) == 3
-    assert "added 1 deleted note back" in await call(client, "undo", batch_id=batch_id(deleted))
-    back = (await box.notes())[-1]
-    assert value(back, "Front") == f"Frage zwei {box.token}" and {"mcp::created", TAG} <= set(back["tags"])
+    # Each card of a deleted note comes back where it was
+    [cloze_note] = await box.notes(f"nid:{third}")
+    await box.anki("changeDeck", cards=cloze_note["cards"], deck=f"{box.deck}::Lücken")
+    await box.anki("suspend", cards=cloze_note["cards"])
+    deleted = await call(client, "delete_notes", note_ids=[second, third])
+    assert "Deleted 2 notes" in deleted and dialog.messages[-1].startswith("Delete 2 notes from Anki?"), deleted
+    assert len(await box.notes()) == 2
+    undone = await call(client, "undo", batch_id=batch_id(deleted))
+    assert "added 2 deleted notes back" in undone, undone
+    [question] = await box.notes("zwei")
+    assert value(question, "Front") == f"Frage zwei {box.token}" and {"mcp::created", TAG} <= set(question["tags"])
+    assert await box.decks_of(question) == [box.deck]
+    [cloze_note] = await box.notes("note:Cloze")
+    assert await box.decks_of(cloze_note) == [f"{box.deck}::Lücken"]
+    assert set(await box.anki("areSuspended", cards=cloze_note["cards"])) == {True}
     assert "already undone" in await fails(client, "undo", batch_id=batch_id(deleted))
+    latest = await call(client, "undo")  # changes nothing
+    assert f"{batch_id(deleted)} " in latest and "(undone)" in latest and len(await box.notes()) == 4, latest
     assert "is not a batch id" in await fails(client, "undo", batch_id="nid:1 or deck:*")
 
 
@@ -375,7 +386,7 @@ async def test_an_image_occlusion_note_hides_parts_of_a_picture(client: Client, 
     assert not result.is_error, text
     assert any(c.type == "image" for c in result.content), "no picture of the masks"
     added = await call(client, "draft_commit", draft_id=draft_id(text), confirm=False)
-    assert "Added 1 card" in added, added
+    assert "Added 1 note (2 cards)" in added, added
     [note] = await box.notes()
     assert note["modelName"] == "Image Occlusion" and len(note["cards"]) == 2
     assert "{{c1::image-occlusion:rect" in value(note, "Occlusion") and "{{c2::" in value(note, "Occlusion")

@@ -7,7 +7,7 @@ You are the draft_edit tool of an Anki plugin. It changes cards of a draft and w
 Answer in plain text, in exactly this shape, with one block per card the call changes in `edits`.
 Copy every field name and field content exactly as it was sent:
 
-Draft <draft_id from the call>: changed #<card numbers from the call>. None of the draft's cards is in Anki yet.
+Draft <draft_id from the call>: changed #<card numbers from the call>. The other cards stay as they are, none of them is in Anki yet.
 
 #<card number> Basic
 <field name>: <field content>

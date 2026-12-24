@@ -21,9 +21,11 @@ Check the source first: if the slides or exam already contain the diagram you ne
 
 ## How images work
 
-Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
+Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG and a small animation the file it was) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
 
 Look at every thumbnail. Redo the image if something is cut off, too small to read on a phone, or gives the answer away.
+
+A new card gets the tag in its field right away, usually after a `<br>`. To a card that is already in a draft, add it at the end of the field with `draft_edit` and `replace=[{"find": "$", "regex": true, "replacement": "<br><img src=\"name.png\">", "cards": [3], "fields": ["Back"]}]`. Never send a field back as `draft_show` shows it: that text has lost its formatting. For a card that is already in Anki, follow "Changing cards" in the `improve-cards` skill.
 
 If `overview` and the other anki tools are not among your tools, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
 
@@ -32,8 +34,8 @@ The anki tools run on the user's computer and open files there by absolute path.
 ## Getting an image
 
 - **Graphs, trees, automata:** `render_graph` with DOT source and a name. For a front and a back version (for example the visit order only on the back), call it twice with the same nodes and edges and labels of the same length, so both drawings line up.
-- **Figures from a PDF:** `pdf_figures` lists the figures on the given pages with id, region and caption. `show_page=true` adds a picture of the page with the figures boxed and a 10 % grid. Then call `stage_image` with the PDF and the figure id, or with `page` and a `region` [left, top, right, bottom] read off the grid as fractions.
-- **Image files and URLs:** `stage_image` with the path or URL. `region` crops it.
+- **Figures from a PDF:** `pdf_figures` lists the figures on the given pages (`3`, `2-5,8`, or `10-` for the rest) with id, region and caption. `show_page=true` adds a picture of the first of these pages with the figures boxed and a 10 % grid. Then call `stage_image` with the PDF and the figure id, or with `page` and a `region` [left, top, right, bottom] read off the grid as fractions. With `figure` and `region`, the region is a part of the figure.
+- **Image files and URLs:** `stage_image` with the path, or with the link of the picture itself, not of the page it is on. `region` crops it. An SVG file has to be converted to PNG first.
 - **Plots:** draw them with matplotlib in this style, save the PNG on the user's computer and pass its path to `stage_image`. If you need a Python with matplotlib, `uv run --no-project --with matplotlib python plot.py` gives you one.
   ```python
   import matplotlib.pyplot as plt
@@ -52,8 +54,9 @@ The anki tools run on the user's computer and open files there by absolute path.
 
 `draft_add_occlusion` turns a saved image into an Image Occlusion note (Anki 23.10 or newer).
 
-- A mask is `{"label": "Mitralklappe"}` for text on a PDF figure or a graph node, or `{"region": [left, top, right, bottom]}` in fractions of the image for anything else.
+- A mask is `{"label": "linke Kammer"}` with the whole text of a label on a PDF figure or a graph node, or `{"region": [left, top, right, bottom]}` in fractions of the image for anything else.
 - Every mask becomes its own card. Masks with the same `group` are asked together on one card.
+- A label that is on the image several times needs a mask for each place: name it again, with the same `group` if one card should ask for all of them. The result says which labels can still be read.
 - `hide_all=true` (the default) hides all masks and asks for one. Use `false` when the other labels are needed as hints.
 - Check the returned picture: every mask has to cover exactly its label. The user finds the same picture in the `previews` subfolder of the images folder, under the name the result gives.
 - If there is no Image Occlusion note type, follow the `check-setup` skill.

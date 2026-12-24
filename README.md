@@ -37,7 +37,7 @@ name, even with pictures where it makes sense!
 - **Parallel sessions:** several sessions can write to the same collection at once, also while you review.
 - **Card numbers:** optional small `#37` on every note, to refer to a card as "Biology 37". Counted per
   top-level deck and never reassigned.
-- **Undo:** every change gets a batch id.
+- **Undo:** every change can be taken back, also in a later chat.
 
 ## Setup
 
@@ -70,7 +70,8 @@ Then install the plugin under `/plugins`.
 
 ### First run
 
-Ask for "check my Anki setup". The first start can take a minute.
+Ask for "check my Anki setup". The first start downloads about 30 MB. If the tools are missing on a slow
+connection, the download is still going on: wait a minute and start a new session.
 
 > [!IMPORTANT]
 > The plugin writes to your real collection. Back it up first (*File → Export → Anki Collection Package*).
@@ -149,9 +150,12 @@ image URLs and AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Limitations
 
-- No Windows support yet.
+- Needs macOS 13 or Linux. No Windows support yet.
 - Needs a client that runs local MCP servers. A plain chat in the browser cannot reach one.
 - Anki is started automatically on macOS, and on Linux if an `anki` command exists.
+- Whatever asks in a dialog (adding cards, numbering, deleting, changing your own notes) needs a normal
+  session. In threads of a Claude project the Claude app declines such dialogs by itself, and nothing is
+  changed. There only "commit directly" adds cards.
 - Near-duplicates are flagged, not blocked, and only checked against the newest 1500 notes of a deck.
 - Undoing a delete restores the card without its review history.
 - Image occlusion supports rectangles only.

@@ -11,12 +11,13 @@ import json
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from itertools import count as count_from
 from pathlib import Path
 from typing import Any
 
-from anki_mcp.anki import AnkiClient, NoteType, deck_query
+from anki_mcp.anki import AnkiClient, NoteType, deck_query, search_term
 from anki_mcp.files import locked, write_atomic
-from anki_mcp.text import strip_html
+from anki_mcp.text import as_stored, count, strip_html, truncate
 
 CLASS = "kartennr"
 # Typing after the number in Anki's editor puts the text into the div, and the editor may wrap the number in
@@ -35,7 +36,11 @@ class Counters:
         self._lock = asyncio.Lock()
 
     def _read(self) -> dict[str, int]:
-        return json.loads(self._path.read_text(encoding="utf-8")) if self._path.exists() else {}
+        try:
+            counters = json.loads(self._path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):  # damaged: the cards have their numbers, and hints() says what to do
+            return {}
+        return counters if isinstance(counters, dict) else {}
 
     def all(self) -> dict[str, int]:
         """The numbered series."""
@@ -91,12 +96,52 @@ def intact(value: str) -> bool:
     return not any(_typed_after(m) for m in _MARKER.finditer(value))
 
 
+def number_in(value: str) -> int | None:
+    match = _MARKER.search(value)
+    return int(match[1]) if match else None
+
+
+def in_order(info: dict[str, Any]) -> list[tuple[str, str]]:
+    """The fields of a note (as notesInfo returns it) in the note type's order, without the number."""
+    fields = sorted(info["fields"].items(), key=lambda item: item[1]["order"])
+    return [(name, strip(field["value"])) for name, field in fields]
+
+
+def shown(info: dict[str, Any]) -> list[tuple[str, str]]:
+    """The fields that say something, as one line of plain text each. The masks of a picture are only numbers."""
+    texts = [(name, strip_html(value, names=True)) for name, value in in_order(info)]
+    return [(name, text) for name, text in texts if text and text != "[masks]"]
+
+
+def title(info: dict[str, Any]) -> str:
+    """What names a note in a list: its first field, or for a picture with masks the picture and its header."""
+    texts = [text for _, text in shown(info)]
+    masked = "[masks]" in {strip_html(value) for _, value in in_order(info)[:1]}
+    return truncate(" ".join(texts[: 2 if masked else 1]) or str(info["noteId"]), 80)
+
+
 def find(info: dict[str, Any]) -> tuple[str, int] | None:
     """The field of a note (as notesInfo returns it) that holds its number, and the number."""
     for name, field in info["fields"].items():
-        if match := _MARKER.search(field["value"]):
-            return name, int(match[1])
+        if (number := number_in(field["value"])) is not None:
+            return name, number
     return None
+
+
+def taken_back(before: str, after: str, current: str) -> tuple[str, bool]:
+    """What a field becomes when a batch that changed it from 'before' to 'after' is undone, and whether that would
+    lose text somebody wrote since.
+
+    The number counts apart from the text: undoing number_cards takes the number off a text that was edited since
+    without touching the text. A number the note got since stays, it may stand in another series now.
+    """
+    before, after, current = as_stored(before), as_stored(after), as_stored(current)
+    if current in (before, after):
+        return before, False
+    old, new, now = strip(before), strip(after), strip(current)
+    text = now if old == new else old  # the batch changed only the number, or also the text
+    number = number_in(before) if number_in(current) == number_in(after) else number_in(current)
+    return text + (marker(number) if number is not None else ""), now not in (text, new)
 
 
 def _field_for(nt: NoteType, values: dict[str, str]) -> str | None:
@@ -119,7 +164,8 @@ async def notes(anki: AnkiClient, query: str) -> list[dict[str, Any]]:
     return [info for info in await anki.invoke("notesInfo", notes=ids) if info] if ids else []
 
 
-def _numbered(series: str) -> str:
+def numbered_query(series: str) -> str:
+    """Anki search for the notes of a series that have a number."""
     return f"{deck_query(series)} {CLASS}"
 
 
@@ -147,7 +193,7 @@ async def allocate(
             given.append(None)
             continue
         if series not in highest:
-            highest[series] = max(stored, _highest(await notes(anki, _numbered(series))))
+            highest[series] = max(stored, _highest(await notes(anki, numbered_query(series))))
         highest[series] += 1
         fields[name] = fields.get(name, "") + marker(highest[series])
         given.append((ids[series], highest[series]))
@@ -159,12 +205,13 @@ async def hints(anki: AnkiClient, counters: Counters, decks: list[str]) -> list[
     ids: dict[str, int] = await anki.invoke("deckNamesAndIds")
     lines = []
     for series in sorted({series_of(deck) for deck in decks} & set(ids)):
-        numbered = len(await anki.invoke("findNotes", query=_numbered(series)))
+        numbered = len(await anki.invoke("findNotes", query=numbered_query(series)))
         on = counters.get(ids[series]) is not None
         if on:
             missing = len(await anki.invoke("findNotes", query=deck_query(series))) - numbered
             if missing:
-                lines.append(f"{missing} notes in '{series}' have no card number; number_cards adds them.")
+                have = "has" if missing == 1 else "have"
+                lines.append(f"{count(missing, 'note')} in '{series}' {have} no card number; number_cards adds them.")
         elif numbered:
             lines.append(f"'{series}' has card numbers, but numbering is off here; number_cards switches it on.")
         elif counters.all() and not counters.declined(ids[series]):
@@ -178,9 +225,9 @@ async def copies(anki: AnkiClient, new: list[tuple[NoteType, dict[str, str]]]) -
     taken: dict[str, set[str]] = {}
     for nt, _ in new:
         if nt.name not in taken:
-            infos = await notes(anki, f'"note:{nt.name}" {CLASS}')
-            taken[nt.name] = {strip_html(strip(info["fields"][nt.fields[0]]["value"])) for info in infos}
-    return [strip_html(fields.get(nt.fields[0], "")) in taken[nt.name] for nt, fields in new]
+            infos = await notes(anki, f"{search_term('note', nt.name)} {CLASS}")
+            taken[nt.name] = {strip_html(strip(info["fields"][nt.fields[0]]["value"]), names=True) for info in infos}
+    return [strip_html(fields.get(nt.fields[0], ""), names=True) in taken[nt.name] for nt, fields in new]
 
 
 def plan(
@@ -190,7 +237,8 @@ def plan(
     the oldest keeps it. Existing numbers never move; one with text typed into its div is written anew after
     that text.
 
-    Returns the changed fields per note id, the highest number and the notes no field of which can hold one.
+    Returns the changed fields per note id, the highest number before them and the notes no field of which can hold
+    one.
     """
     found = {info["noteId"]: find(info) for info in ordered}
     keeper: dict[int, int] = {}
@@ -198,6 +246,7 @@ def plan(
         if current := found[nid]:
             keeper.setdefault(current[1], nid)
     highest = max(highest, _highest(ordered))
+    following = count_from(highest + 1)
     changes: dict[int, dict[str, str]] = {}
     skipped: list[int] = []
     for info in ordered:
@@ -211,6 +260,5 @@ def plan(
         if name is None:
             skipped.append(nid)
             continue
-        highest += 1
-        changes[nid] = {name: strip(values[name]) + marker(highest)}
+        changes[nid] = {name: strip(values[name]) + marker(next(following))}
     return changes, highest, skipped

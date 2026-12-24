@@ -7,13 +7,11 @@
    "inputSchema": {
     "properties": {
      "source": {
-      "description": "Image or PDF on the user's computer (absolute path), or an image URL",
-      "title": "Source",
+      "description": "Image or PDF on the user's computer (absolute path), or the URL of an image file",
       "type": "string"
      },
      "name": {
       "description": "Short file name, e.g. 'mitral-valve'",
-      "title": "Name",
       "type": "string"
      },
      "figure": {
@@ -26,8 +24,7 @@
        }
       ],
       "default": null,
-      "description": "PDF: figure id from pdf_figures, e.g. 'p3f1'",
-      "title": "Figure"
+      "description": "PDF: figure id from pdf_figures, e.g. 'p3f1'"
      },
      "page": {
       "anyOf": [
@@ -40,8 +37,7 @@
        }
       ],
       "default": null,
-      "description": "PDF: page number, when no figure is given",
-      "title": "Page"
+      "description": "PDF: page number, when no figure is given"
      },
      "region": {
       "anyOf": [
@@ -58,15 +54,13 @@
        }
       ],
       "default": null,
-      "description": "Part to cut out: [left, top, right, bottom] as fractions (0-1) of the page or image",
-      "title": "Region"
+      "description": "Part to cut out: [left, top, right, bottom] as fractions (0-1) of the page or image, or of the figure if one is given"
      }
     },
     "required": [
      "source",
      "name"
     ],
-    "title": "stage_imageArguments",
     "type": "object"
    },
    "annotations": {
@@ -84,26 +78,22 @@
     "properties": {
      "path": {
       "description": "PDF on the user's computer (absolute path)",
-      "title": "Path",
       "type": "string"
      },
      "pages": {
       "default": "1",
       "description": "Pages to search, e.g. '3' or '2-5,8' (at most 20)",
-      "title": "Pages",
       "type": "string"
      },
      "show_page": {
       "default": false,
       "description": "Also return the first page as a picture, with the figures boxed and a 10% grid",
-      "title": "Show Page",
       "type": "boolean"
      }
     },
     "required": [
      "path"
     ],
-    "title": "pdf_figuresArguments",
     "type": "object"
    },
    "annotations": {
@@ -121,12 +111,10 @@
     "properties": {
      "dot": {
       "description": "Graphviz DOT source, e.g. 'digraph { A -> B }'",
-      "title": "Dot",
       "type": "string"
      },
      "name": {
       "description": "Short file name, e.g. 'dfs-tree'",
-      "title": "Name",
       "type": "string"
      }
     },
@@ -134,7 +122,6 @@
      "dot",
      "name"
     ],
-    "title": "render_graphArguments",
     "type": "object"
    },
    "annotations": {
@@ -160,11 +147,9 @@
        }
       ],
       "default": null,
-      "description": "Only this deck and its subdecks",
-      "title": "Deck"
+      "description": "Only this deck and its subdecks"
      }
     },
-    "title": "overviewArguments",
     "type": "object"
    },
    "annotations": {
@@ -181,15 +166,13 @@
    "inputSchema": {
     "properties": {
      "query": {
-      "description": "Anki search, e.g. 'deck:GAD tag:heap' or 'nid:1234'",
-      "title": "Query",
+      "description": "Anki search, e.g. 'deck:GAD tag:heap', '\"deck:Biology 1\"' or 'nid:1234'",
       "type": "string"
      },
      "limit": {
       "default": 20,
       "maximum": 100,
       "minimum": 1,
-      "title": "Limit",
       "type": "integer"
      },
      "fields": {
@@ -205,29 +188,30 @@
        }
       ],
       "default": null,
-      "description": "Only show these fields",
-      "title": "Fields"
+      "description": "Only show these fields"
      },
      "max_chars": {
       "default": 120,
       "description": "Characters shown per field",
       "maximum": 2000,
       "minimum": 20,
-      "title": "Max Chars",
       "type": "integer"
      },
      "offset": {
       "default": 0,
       "description": "Skip this many of the newest matches, to read on",
       "minimum": 0,
-      "title": "Offset",
       "type": "integer"
+     },
+     "html": {
+      "default": false,
+      "description": "Show the fields in full, as the HTML that Anki stores. Read a note like this before update_notes rewrites one of its fields: without it, pictures and formatting are not shown",
+      "type": "boolean"
      }
     },
     "required": [
      "query"
     ],
-    "title": "search_notesArguments",
     "type": "object"
    },
    "annotations": {
@@ -245,12 +229,10 @@
     "properties": {
      "query": {
       "description": "Anki search, e.g. 'deck:GAD'",
-      "title": "Query",
       "type": "string"
      },
      "path": {
       "description": "File to write: an absolute path on the user's computer ending in .md",
-      "title": "Path",
       "type": "string"
      }
     },
@@ -258,7 +240,6 @@
      "query",
      "path"
     ],
-    "title": "export_notesArguments",
     "type": "object"
    },
    "annotations": {
@@ -271,22 +252,20 @@
   {
    "name": "update_notes",
    "title": "Update notes",
-   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nNotes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.",
+   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nA field is replaced as a whole: read it with search_notes(html=true) first, or its pictures and formatting are\nlost. Notes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.",
    "inputSchema": {
     "properties": {
      "updates": {
       "items": {
        "properties": {
         "note_id": {
-         "title": "Note Id",
          "type": "integer"
         },
         "fields": {
          "additionalProperties": {
           "type": "string"
          },
-         "description": "Only the fields that change, with their full new content",
-         "title": "Fields",
+         "description": "Only the fields that change, with their full new content (HTML)",
          "type": "object"
         }
        },
@@ -294,25 +273,21 @@
         "note_id",
         "fields"
        ],
-       "title": "UpdateIn",
        "type": "object"
       },
       "maxItems": 50,
       "minItems": 1,
-      "title": "Updates",
       "type": "array"
      },
      "force": {
       "default": false,
       "description": "Needed for notes the user wrote: only for a change the user asked for",
-      "title": "Force",
       "type": "boolean"
      }
     },
     "required": [
      "updates"
     ],
-    "title": "update_notesArguments",
     "type": "object"
    },
    "annotations": {
@@ -325,7 +300,7 @@
   {
    "name": "organize_notes",
    "title": "Tag, move or suspend notes",
-   "description": "Tag notes, move them to another deck, or suspend their cards so they are not asked for now.\n\nFields and review history stay as they are. Notes not created by this plugin need force=true: only for a\nchange the user asked for. Returns a batch id for undo.",
+   "description": "Tag notes, move them to another deck, or suspend their cards so they are not asked for now.\n\nFields and review history stay as they are; a note moved into another deck with card numbers gets the next number\nthere. Notes not created by this plugin need force=true: only for a change the user asked for. Returns a batch id\nfor undo.",
    "inputSchema": {
     "properties": {
      "note_ids": {
@@ -334,7 +309,6 @@
       },
       "maxItems": 500,
       "minItems": 1,
-      "title": "Note Ids",
       "type": "array"
      },
      "add_tags": {
@@ -350,8 +324,7 @@
        }
       ],
       "default": null,
-      "description": "Tags to add, e.g. ['exam::2026']",
-      "title": "Add Tags"
+      "description": "Tags to add, one per item, e.g. ['exam::2026', 'hard']"
      },
      "remove_tags": {
       "anyOf": [
@@ -366,8 +339,7 @@
        }
       ],
       "default": null,
-      "description": "Tags to take off",
-      "title": "Remove Tags"
+      "description": "Tags to take off"
      },
      "deck": {
       "anyOf": [
@@ -379,8 +351,7 @@
        }
       ],
       "default": null,
-      "description": "Move all cards of the notes to this deck (full name). Created if missing",
-      "title": "Deck"
+      "description": "Move all cards of the notes to this deck (full name). Created if missing"
      },
      "suspend": {
       "anyOf": [
@@ -392,20 +363,17 @@
        }
       ],
       "default": null,
-      "description": "true: suspend all cards of the notes. false: bring them back",
-      "title": "Suspend"
+      "description": "true: suspend all cards of the notes. false: bring them back"
      },
      "force": {
       "default": false,
       "description": "Needed for notes the user wrote: only for a change the user asked for",
-      "title": "Force",
       "type": "boolean"
      }
     },
     "required": [
      "note_ids"
     ],
-    "title": "organize_notesArguments",
     "type": "object"
    },
    "annotations": {
@@ -427,45 +395,12 @@
       },
       "maxItems": 100,
       "minItems": 1,
-      "title": "Note Ids",
       "type": "array"
      }
     },
     "required": [
      "note_ids"
     ],
-    "title": "delete_notesArguments",
-    "type": "object"
-   },
-   "annotations": {
-    "readOnlyHint": false,
-    "destructiveHint": true,
-    "idempotentHint": true,
-    "openWorldHint": false
-   }
-  },
-  {
-   "name": "undo",
-   "title": "Undo a batch",
-   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
-   "inputSchema": {
-    "properties": {
-     "batch_id": {
-      "description": "As the tool that made the change returned it, e.g. '1a2b3c4d'",
-      "title": "Batch Id",
-      "type": "string"
-     },
-     "force": {
-      "default": false,
-      "description": "Also undo what the user studied or edited since: a commit's notes are deleted with their review history, changed notes get their old text back. Ask the user first",
-      "title": "Force",
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "batch_id"
-    ],
-    "title": "undoArguments",
     "type": "object"
    },
    "annotations": {
@@ -483,20 +418,17 @@
     "properties": {
      "deck": {
       "description": "A top-level deck. Its subdecks are numbered with it",
-      "title": "Deck",
       "type": "string"
      },
      "remove": {
       "default": false,
       "description": "Take the numbers off again and stop numbering this deck",
-      "title": "Remove",
       "type": "boolean"
      }
     },
     "required": [
      "deck"
     ],
-    "title": "number_cardsArguments",
     "type": "object"
    },
    "annotations": {
@@ -518,14 +450,12 @@
        "type": "string"
       },
       "minItems": 1,
-      "title": "Note Types",
       "type": "array"
      }
     },
     "required": [
      "note_types"
     ],
-    "title": "math_cssArguments",
     "type": "object"
    },
    "annotations": {
@@ -541,7 +471,6 @@
    "description": "Sync the collection with AnkiWeb, so new cards reach the user's phone and reviews from the phone count.",
    "inputSchema": {
     "properties": {},
-    "title": "syncArguments",
     "type": "object"
    },
    "annotations": {
@@ -554,20 +483,18 @@
   {
    "name": "stats",
    "title": "Study statistics",
-   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: ranked by again rate, lapses and FSRS difficulty, with flags that hint at the cause.",
+   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: those the user flagged red, then by again rate, lapses and FSRS difficulty, with flags that hint\nat the cause.",
    "inputSchema": {
     "properties": {
      "scope": {
       "default": "",
-      "description": "Anki search that limits the cards, e.g. 'deck:GAD'",
-      "title": "Scope",
+      "description": "Anki search that limits the cards, e.g. 'deck:GAD' or '\"deck:Biology 1\"'",
       "type": "string"
      },
      "days": {
       "default": 60,
       "maximum": 365,
       "minimum": 1,
-      "title": "Days",
       "type": "integer"
      },
      "weak_limit": {
@@ -575,11 +502,9 @@
       "description": "How many weak notes to list; 0 for none",
       "maximum": 100,
       "minimum": 0,
-      "title": "Weak Limit",
       "type": "integer"
      }
     },
-    "title": "statsArguments",
     "type": "object"
    },
    "annotations": {
@@ -605,7 +530,6 @@
             "type": "string"
            },
            "description": "Field name -> content (HTML), names exactly as overview lists them",
-           "title": "Fields",
            "type": "object"
           },
           "tags": {
@@ -614,7 +538,6 @@
            "items": {
             "type": "string"
            },
-           "title": "Tags",
            "type": "array"
           },
           "note_type": {
@@ -627,8 +550,7 @@
             }
            ],
            "default": null,
-           "description": "Only if it differs from the call's note type",
-           "title": "Note Type"
+           "description": "Only if it differs from the call's note type"
           },
           "deck": {
            "anyOf": [
@@ -640,14 +562,12 @@
             }
            ],
            "default": null,
-           "description": "Only if it differs from the call's deck",
-           "title": "Deck"
+           "description": "Only if it differs from the call's deck"
           }
          },
          "required": [
           "fields"
          ],
-         "title": "CardIn",
          "type": "object"
         },
         "maxItems": 50,
@@ -658,8 +578,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Cards"
+      "default": null
      },
      "cards_text": {
       "anyOf": [
@@ -671,8 +590,7 @@
        }
       ],
       "default": null,
-      "description": "Instead of 'cards': the cards as plain text, where LaTeX needs no doubled backslashes. Each card starts with a line '## <note type>', optionally '| deck: <name> | tags: <a b>' after it ('##' alone: the call's note type). Then 'Field: content' lines; a field runs until the next field name or '##', its line breaks become <br>",
-      "title": "Cards Text"
+      "description": "Instead of 'cards': the cards as plain text, where LaTeX needs no doubled backslashes. Each card starts with a line '## <note type>', optionally '| deck: <name> | tags: <a b>' after it ('##' alone: the call's note type). Then 'Field: content' lines; a field runs until the next field name or '##', its line breaks become <br>"
      },
      "draft_id": {
       "anyOf": [
@@ -684,8 +602,7 @@
        }
       ],
       "default": null,
-      "description": "Add to this draft. Without it a new draft is created",
-      "title": "Draft Id"
+      "description": "Add to this draft. Without it a new draft is created"
      },
      "deck": {
       "anyOf": [
@@ -697,8 +614,7 @@
        }
       ],
       "default": null,
-      "description": "Deck of these cards, full name, e.g. 'Math::Analysis'. A new draft needs it",
-      "title": "Deck"
+      "description": "Deck of these cards, full name, e.g. 'Math::Analysis'. A new draft needs it"
      },
      "note_type": {
       "anyOf": [
@@ -710,8 +626,7 @@
        }
       ],
       "default": null,
-      "description": "Note type of these cards, e.g. 'Basic'. A new draft needs it",
-      "title": "Note Type"
+      "description": "Note type of these cards, e.g. 'Basic'. A new draft needs it"
      },
      "tags": {
       "anyOf": [
@@ -726,8 +641,7 @@
        }
       ],
       "default": null,
-      "description": "Tags for these cards. A new draft also gives them to later cards",
-      "title": "Tags"
+      "description": "Tags for these cards. A new draft also gives them to later cards"
      },
      "title": {
       "anyOf": [
@@ -739,23 +653,19 @@
        }
       ],
       "default": null,
-      "description": "A short name for the draft",
-      "title": "Title"
+      "description": "A short name for the draft"
      },
      "allow_duplicate": {
       "default": false,
       "description": "Allow cards whose first field already exists",
-      "title": "Allow Duplicate",
       "type": "boolean"
      },
      "echo": {
       "default": true,
       "description": "false: reply with card numbers, repairs and warnings only, not the cards. For when the user said to add the cards without seeing them, or when nobody reads them",
-      "title": "Echo",
       "type": "boolean"
      }
     },
-    "title": "draft_addArguments",
     "type": "object"
    },
    "annotations": {
@@ -773,7 +683,6 @@
     "properties": {
      "image": {
       "description": "Image file name from stage_image or render_graph, e.g. 'heart.png'",
-      "title": "Image",
       "type": "string"
      },
      "masks": {
@@ -789,8 +698,7 @@
           }
          ],
          "default": null,
-         "description": "Text on the image (a PDF word or a graph node) to hide",
-         "title": "Label"
+         "description": "Text on the image to hide, all of it if it has several words (from a PDF or a graph node). If it is there several times, name it once for each place"
         },
         "region": {
          "anyOf": [
@@ -807,8 +715,7 @@
           }
          ],
          "default": null,
-         "description": "Area to hide instead of a label: [left, top, right, bottom] as fractions (0-1) of the image",
-         "title": "Region"
+         "description": "Area to hide instead of a label: [left, top, right, bottom] as fractions (0-1) of the image"
         },
         "group": {
          "anyOf": [
@@ -821,34 +728,28 @@
           }
          ],
          "default": null,
-         "description": "Masks with the same group (1, 2, ...) are asked together on one card",
-         "title": "Group"
+         "description": "Masks with the same group (1, 2, ...) are asked together on one card"
         }
        },
-       "title": "MaskIn",
        "type": "object"
       },
       "maxItems": 50,
       "minItems": 1,
-      "title": "Masks",
       "type": "array"
      },
      "header": {
       "default": "",
       "description": "Shown above the image, e.g. what to name",
-      "title": "Header",
       "type": "string"
      },
      "back_extra": {
       "default": "",
       "description": "Shown below the image on the back",
-      "title": "Back Extra",
       "type": "string"
      },
      "hide_all": {
       "default": true,
       "description": "True: all masks hidden, one asked. False: only the asked mask hidden",
-      "title": "Hide All",
       "type": "boolean"
      },
      "draft_id": {
@@ -861,8 +762,7 @@
        }
       ],
       "default": null,
-      "description": "Add to this draft. Without it a new draft is created",
-      "title": "Draft Id"
+      "description": "Add to this draft. Without it a new draft is created"
      },
      "deck": {
       "anyOf": [
@@ -874,8 +774,7 @@
        }
       ],
       "default": null,
-      "description": "New draft: full deck name",
-      "title": "Deck"
+      "description": "New draft: full deck name"
      },
      "tags": {
       "anyOf": [
@@ -890,8 +789,7 @@
        }
       ],
       "default": null,
-      "description": "Tags for this card. A new draft also gives them to later cards",
-      "title": "Tags"
+      "description": "Tags for this card. A new draft also gives them to later cards"
      },
      "title": {
       "anyOf": [
@@ -903,8 +801,7 @@
        }
       ],
       "default": null,
-      "description": "A short name for the draft",
-      "title": "Title"
+      "description": "A short name for the draft"
      },
      "note_type": {
       "anyOf": [
@@ -916,15 +813,13 @@
        }
       ],
       "default": null,
-      "description": "Only if the collection has several Image Occlusion note types: the one to use",
-      "title": "Note Type"
+      "description": "Only if the collection has several Image Occlusion note types: the one to use"
      }
     },
     "required": [
      "image",
      "masks"
     ],
-    "title": "draft_add_occlusionArguments",
     "type": "object"
    },
    "annotations": {
@@ -941,7 +836,6 @@
    "inputSchema": {
     "properties": {
      "draft_id": {
-      "title": "Draft Id",
       "type": "string"
      },
      "edits": {
@@ -951,7 +845,6 @@
          "properties": {
           "card": {
            "description": "Card number in the draft, e.g. 3 for #3",
-           "title": "Card",
            "type": "integer"
           },
           "fields": {
@@ -967,8 +860,7 @@
             }
            ],
            "default": null,
-           "description": "Only the fields that change",
-           "title": "Fields"
+           "description": "Only the fields that change"
           },
           "tags": {
            "anyOf": [
@@ -983,8 +875,7 @@
             }
            ],
            "default": null,
-           "description": "Replaces all tags of the card",
-           "title": "Tags"
+           "description": "Replaces all tags of the card"
           },
           "deck": {
            "anyOf": [
@@ -996,8 +887,7 @@
             }
            ],
            "default": null,
-           "description": "Moves the card to this deck (full name)",
-           "title": "Deck"
+           "description": "Moves the card to this deck (full name)"
           },
           "note_type": {
            "anyOf": [
@@ -1009,8 +899,7 @@
             }
            ],
            "default": null,
-           "description": "Changes the note type. Send all fields with it, under the new type's names",
-           "title": "Note Type"
+           "description": "Changes the note type. Send all fields with it, under the new type's names"
           },
           "allow_duplicate": {
            "anyOf": [
@@ -1022,20 +911,17 @@
             }
            ],
            "default": null,
-           "description": "true: keep the card although its first field already exists in Anki",
-           "title": "Allow Duplicate"
+           "description": "true: keep the card although its first field already exists in Anki"
           },
           "remove": {
            "default": false,
            "description": "Remove the card from the draft",
-           "title": "Remove",
            "type": "boolean"
           }
          },
          "required": [
           "card"
          ],
-         "title": "EditIn",
          "type": "object"
         },
         "type": "array"
@@ -1045,8 +931,7 @@
        }
       ],
       "default": null,
-      "description": "Changes card by card",
-      "title": "Edits"
+      "description": "Changes card by card"
      },
      "replace": {
       "anyOf": [
@@ -1056,17 +941,14 @@
           "find": {
            "description": "Text to find; a Python regular expression with regex=true",
            "minLength": 1,
-           "title": "Find",
            "type": "string"
           },
           "replacement": {
            "description": "What replaces it. With regex=true, \\1 and \\g<name> insert a group",
-           "title": "Replacement",
            "type": "string"
           },
           "regex": {
            "default": false,
-           "title": "Regex",
            "type": "boolean"
           },
           "cards": {
@@ -1082,8 +964,7 @@
             }
            ],
            "default": null,
-           "description": "Only these card numbers. Without it: every card",
-           "title": "Cards"
+           "description": "Only these card numbers. Without it: every card"
           },
           "fields": {
            "anyOf": [
@@ -1098,15 +979,13 @@
             }
            ],
            "default": null,
-           "description": "Only these fields. Without it: every field",
-           "title": "Fields"
+           "description": "Only these fields. Without it: every field"
           }
          },
          "required": [
           "find",
           "replacement"
          ],
-         "title": "ReplaceIn",
          "type": "object"
         },
         "maxItems": 20,
@@ -1117,20 +996,17 @@
        }
       ],
       "default": null,
-      "description": "Find and replace across the draft, applied before 'edits'",
-      "title": "Replace"
+      "description": "Find and replace across the draft, applied before 'edits'"
      },
      "echo": {
       "default": true,
       "description": "false: reply with card numbers and problems only, not the cards",
-      "title": "Echo",
       "type": "boolean"
      }
     },
     "required": [
      "draft_id"
     ],
-    "title": "draft_editArguments",
     "type": "object"
    },
    "annotations": {
@@ -1156,8 +1032,7 @@
        }
       ],
       "default": null,
-      "description": "Without it: list the open drafts",
-      "title": "Draft Id"
+      "description": "Without it: list the open drafts"
      },
      "cards": {
       "anyOf": [
@@ -1172,11 +1047,9 @@
        }
       ],
       "default": null,
-      "description": "Only these card numbers",
-      "title": "Cards"
+      "description": "Only these card numbers"
      }
     },
-    "title": "draft_showArguments",
     "type": "object"
    },
    "annotations": {
@@ -1193,7 +1066,6 @@
    "inputSchema": {
     "properties": {
      "draft_id": {
-      "title": "Draft Id",
       "type": "string"
      },
      "cards": {
@@ -1210,20 +1082,17 @@
        }
       ],
       "default": null,
-      "description": "Only these card numbers. Without it: all cards",
-      "title": "Cards"
+      "description": "Only these card numbers. Without it: all cards"
      },
      "confirm": {
       "default": true,
       "description": "false only when the user said to add the cards without asking, e.g. 'commit them directly'. Otherwise their client asks them once more in a dialog",
-      "title": "Confirm",
       "type": "boolean"
      }
     },
     "required": [
      "draft_id"
     ],
-    "title": "draft_commitArguments",
     "type": "object"
    },
    "annotations": {
@@ -1234,13 +1103,45 @@
    }
   },
   {
+   "name": "undo",
+   "title": "Undo a batch",
+   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history. Call it without a batch id to find the id of an earlier change.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
+   "inputSchema": {
+    "properties": {
+     "batch_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "As the tool that made the change returned it, e.g. '1a2b3c4d'. Without it nothing changes and the latest batches are listed"
+     },
+     "force": {
+      "default": false,
+      "description": "Also undo what the user studied or edited since: a commit's notes are deleted with their review history, changed notes get their old text back. Ask the user first",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "youtube_transcript",
    "title": "YouTube transcript",
    "description": "Read the transcript of a YouTube video, in the video's own language unless another is asked for.\n\nA long video returns a timestamped outline instead; call again with 'intervals' to read the parts that matter.",
    "inputSchema": {
     "properties": {
      "url": {
-      "title": "Url",
       "type": "string"
      },
      "intervals": {
@@ -1250,12 +1151,10 @@
          "properties": {
           "start_sec": {
            "description": "Start time in seconds",
-           "title": "Start Sec",
            "type": "integer"
           },
           "end_sec": {
            "description": "End time in seconds",
-           "title": "End Sec",
            "type": "integer"
           }
          },
@@ -1263,7 +1162,6 @@
           "start_sec",
           "end_sec"
          ],
-         "title": "TimeInterval",
          "type": "object"
         },
         "maxItems": 30,
@@ -1273,8 +1171,7 @@
         "type": "null"
        }
       ],
-      "default": null,
-      "title": "Intervals"
+      "default": null
      },
      "language": {
       "anyOf": [
@@ -1287,14 +1184,12 @@
        }
       ],
       "default": null,
-      "description": "Language code, e.g. 'de'. Without it: the video's own language",
-      "title": "Language"
+      "description": "Language code, e.g. 'de'. YouTube translates by machine if the video has no transcript in it. Without it: the video's own language"
      }
     },
     "required": [
      "url"
     ],
-    "title": "youtube_transcriptArguments",
     "type": "object"
    },
    "annotations": {

@@ -12,7 +12,7 @@ from collections.abc import AsyncGenerator
 import pytest
 from mcp.client import Client
 
-from anki_mcp import collection, drafts, images, stats, youtube  # noqa: F401  importing registers the tools
+from anki_mcp import collection, drafts, images, stats, undo, youtube  # noqa: F401  importing registers the tools
 from anki_mcp.server import mcp
 
 pytestmark = [
@@ -40,12 +40,10 @@ async def test_reading_tools_work_against_the_real_anki(live: Client) -> None:
     assert "Decks (full name: cards including subdecks" in overview, overview
     assert "Note types (name [kind]: fields in order):" in overview
     first_deck = re.search(r"^(.+?): \d+ cards", overview, re.MULTILINE)
-    if first_deck:
+    if first_deck:  # none in an empty collection
         assert "cards" in await text_of(live, "overview", deck=first_deck[1])
         await text_of(live, "search_notes", query=f'"deck:{first_deck[1]}"', limit=3)
-    assert "Did you mean" in await text_of(
-        live, "overview", deck="Some Parent::" + (first_deck[1] if first_deck else "X")
-    )
+        assert "Did you mean" in await text_of(live, "overview", deck="Some Parent::" + first_deck[1])
     assert "Scope:" in await text_of(live, "stats", days=30, weak_limit=3)
 
 

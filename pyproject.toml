@@ -14,6 +14,8 @@ dependencies = [
     "mcp>=2,<3",
     "pdfplumber>=0.11.10",
     "pillow>=12.3.0",
+    "pypdfium2>=5.14.0",
+    "requests>=2.34.2",
     "youtube-transcript-api>=1.2.4",
 ]
 keywords = ["anki", "mcp", "flashcards", "spaced-repetition", "model-context-protocol"]
@@ -43,6 +45,10 @@ anki-mcp = "anki_mcp:main"
 [build-system]
 requires = ["uv_build>=0.12.5,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv]
+# The last versions that come ready built for Intel Macs, where nobody should need a compiler.
+constraint-dependencies = ["cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'"]
 
 [tool.uv.build-backend]
 module-name = "anki_mcp"

@@ -109,6 +109,7 @@ Fields are HTML. These are not style preferences, they are what Anki actually re
 **Text**
 - Outside math, escape `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`.
 - Line breaks are `<br>`, also inside a formula.
+- Markdown shows up as typed: write `<b>` instead of `**`, and `<code>` instead of backticks.
 - Allowed HTML: `<br> <b> <i> <ul> <li> <pre> <code> <img>`, nothing else. Anki's editor rewrites more complex markup.
 - Code goes into `<pre><code>...</code></pre>`, without syntax highlighting.
 - Pictures are `<img src="name.png">` tags from the image tools (see the `visuals` skill).
@@ -116,6 +117,7 @@ Fields are HTML. These are not style preferences, they are what Anki actually re
 **Cloze**
 - `{{c1::hidden text}}`. Each number becomes one card; the same number used twice hides both parts on one card.
 - `{{c1::hidden text::hint}}` shows the hint in the gap. Use it when the bare gap would be ambiguous.
+- A `::` that belongs to the hidden text itself, as in C++, is `:<!-- -->:`. Otherwise everything after it becomes the hint.
 - Cloze deletions need the Cloze note type, and a cloze note without any `{{c1::...}}` is rejected.
 - LaTeX braces collide with the cloze syntax: `{{c1::\frac{1}{2}}}` ends in three braces and breaks. Put a space before closing braces that do not end the cloze: `{{c1::\frac{1}{2} }}`.
 

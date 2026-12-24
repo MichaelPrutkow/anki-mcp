@@ -4,21 +4,28 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
+from xml.etree.ElementTree import ParseError
 
+import requests
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 from youtube_transcript_api import (
     CouldNotRetrieveTranscript,
-    NoTranscriptFound,
+    RequestBlocked,
     TranscriptsDisabled,
+    YouTubeDataUnparsable,
     YouTubeTranscriptApi,
 )
 
 from anki_mcp.server import WEB_READ, tool
 
-MAX_TRANSCRIPT_CHARS = 8000
+MAX_TRANSCRIPT_CHARS = 8000  # a longer one comes as an outline
+MAX_INTERVAL_CHARS = 30_000
 MAX_CACHED_VIDEOS = 8
 OUTLINE_STEP_SECONDS = 90
+MAX_OUTLINE_LINES = 150
+TIMEOUT_SECONDS = 15
+CONNECT_SECONDS = 4  # for each address of the name, and YouTube has many
 
 
 @dataclass
@@ -36,36 +43,50 @@ class TimeInterval(BaseModel):
 _videos: dict[tuple[str, str], Video] = {}
 
 
+class _Session(requests.Session):
+    """The library sets no time limits, so a connection that stops answering would keep the tool waiting forever."""
+
+    def request(self, *args: Any, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", (CONNECT_SECONDS, TIMEOUT_SECONDS))
+        return super().request(*args, **kwargs)
+
+
 def _timestamp(seconds: float) -> str:
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+def _in_language(items: Iterable[Any], language: str) -> Any:
+    """The first one in this language: for "en" also "en-US", and for "en-US" an "en" one if there is no better."""
+    wanted = language.lower()
+    for code in (wanted, wanted.partition("-")[0]):
+        for item in items:
+            if f"{item.language_code}-".lower().startswith(f"{code}-"):
+                return item
+    return None
+
+
 def choose(transcripts: Iterable[Any], language: str | None) -> tuple[Any, bool]:
     """The transcript to read and whether it is machine-translated.
 
-    Without a language: the video's own, the one YouTube generated from the speech, or a manual one in its
-    language. With a language: a transcript in it, otherwise the first one translated into it.
+    Without a language: the video's own. That is the language YouTube generated a transcript in, and a manual one in
+    it is better. With a language: a transcript in it, otherwise the video's own translated into it.
     """
-    available = list(transcripts)
+    available = list(transcripts)  # the manual ones come first
     if not available:
         raise ToolError("This video has no transcripts.")
-    if language:
-        wanted = language.lower()
-        for transcript in available:
-            code = transcript.language_code.lower()
-            if code == wanted or code.startswith(wanted + "-"):
-                return transcript, False
-        if not available[0].is_translatable:
-            raise ToolError(f"The {available[0].language} transcript cannot be translated.")
-        return available[0].translate(language), True
-    generated = [t for t in available if t.is_generated]
-    manual = [t for t in available if not t.is_generated]
-    if generated:
-        spoken = generated[0].language_code
-        return next((t for t in manual if t.language_code == spoken), generated[0]), False
-    return manual[0], False
+    own = _in_language(available, next((t for t in available if t.is_generated), available[0]).language_code)
+    if not language:
+        return own, False
+    if transcript := _in_language(available, language):
+        return transcript, False
+    if target := _in_language(own.translation_languages, language):
+        return own.translate(target.language_code), True
+    raise ToolError(
+        f"This video has no transcript in '{language}', and YouTube does not translate it into that. "
+        f"Call again without 'language' for the one in '{own.language_code}'."
+    )
 
 
 _VIDEO_ID = re.compile(r"[0-9A-Za-z_-]{11}")
@@ -95,31 +116,67 @@ def video_id(url: str) -> str:
     return candidate
 
 
-def _fetch(url: str, language: str | None) -> Video:
+def _fetch(video: str, language: str | None) -> Video:
     try:
-        transcripts = YouTubeTranscriptApi().list(video_id(url))
+        transcripts = YouTubeTranscriptApi(http_client=_Session()).list(video)
         transcript, translated = choose(transcripts, language)
         snippets = transcript.fetch().snippets
     except TranscriptsDisabled:
-        raise ToolError("Transcripts are disabled for this video.") from None
-    except NoTranscriptFound:
         raise ToolError("This video has no transcripts.") from None
+    except RequestBlocked:
+        raise ToolError(
+            "YouTube refuses requests from this internet connection for a while. Do not try again right away. Ask the "
+            "user to open 'Show transcript' below the video and paste the text here."
+        ) from None
+    except (YouTubeDataUnparsable, ParseError, KeyError, AttributeError):  # a login page, or nothing at all
+        raise ToolError("YouTube sent something else than a transcript. Try again in a few minutes.") from None
     except CouldNotRetrieveTranscript as exc:  # unavailable, age-restricted, or YouTube blocks this address
         reason = getattr(exc, "cause", None) or type(exc).__name__
         raise ToolError(f"YouTube gave no transcript for this video: {str(reason).strip()[:300]}") from None
-    code = (language or transcript.language_code) if translated else transcript.language_code
-    return Video([(s.start, s.start + s.duration, s.text.strip()) for s in snippets], code, translated)
+    except OSError as exc:  # every network error of the library underneath
+        raise ToolError(f"YouTube could not be reached ({type(exc).__name__}). Is the computer online?") from None
+    if not snippets:
+        raise ToolError("YouTube sent an empty transcript. Try again in a few minutes.")
+    segments = [(s.start, s.start + s.duration, s.text.strip()) for s in snippets]
+    return Video(segments, transcript.language_code, translated)
 
 
 def _outline(video: Video) -> str:
+    step = max(OUTLINE_STEP_SECONDS, video.segments[-1][0] / MAX_OUTLINE_LINES)
     lines, bucket = [], -1
     for i, (start, _, _) in enumerate(video.segments):
-        if int(start // OUTLINE_STEP_SECONDS) == bucket:
+        if int(start // step) == bucket:
             continue
-        bucket = int(start // OUTLINE_STEP_SECONDS)
+        bucket = int(start // step)
         words = " ".join(t for _, _, t in video.segments[i : i + 15]).split()[:25]
         lines.append(f"[{_timestamp(start)}] {' '.join(words)}")
     return "\n".join(lines)
+
+
+def _excerpt(video: Video, intervals: list[TimeInterval]) -> str:
+    """The text of the intervals, up to MAX_INTERVAL_CHARS, and where to read on after that."""
+    blocks, room = [], MAX_INTERVAL_CHARS
+    for iv in intervals:
+        inside = [s for s in video.segments if s[0] <= iv.end_sec and s[1] >= iv.start_sec]
+        read = 0
+        while read < len(inside) and room > 0:
+            room -= len(inside[read][2]) + 1
+            read += 1
+        cut_off = read < len(inside)
+        if read:
+            end = inside[read][0] if cut_off else iv.end_sec
+            text = " ".join(text for _, _, text in inside[:read])
+            blocks.append(f"[{_timestamp(iv.start_sec)}-{_timestamp(end)}]\n{text}")
+        if cut_off:
+            second = int(inside[read][0])
+            after = "" if iv is intervals[-1] else " and the intervals after this one"
+            blocks.append(
+                f"Cut off at second {second}: one answer has at most {MAX_INTERVAL_CHARS:,} characters. "
+                f"Call again for the rest, with start_sec={second}{after}."
+            )
+            break
+    end = int(video.segments[-1][1])
+    return "\n\n".join(blocks) or f"No text in these intervals. The transcript ends at second {end}."
 
 
 @tool("YouTube transcript", WEB_READ)
@@ -128,28 +185,28 @@ async def youtube_transcript(
     intervals: Annotated[list[TimeInterval] | None, Field(max_length=30)] = None,
     language: Annotated[
         str | None,
-        Field(min_length=2, description="Language code, e.g. 'de'. Without it: the video's own language"),
+        Field(
+            min_length=2,
+            description="Language code, e.g. 'de'. YouTube translates by machine if the video has no transcript in it. "
+            "Without it: the video's own language",
+        ),
     ] = None,
 ) -> str:
     """Read the transcript of a YouTube video, in the video's own language unless another is asked for.
 
     A long video returns a timestamped outline instead; call again with 'intervals' to read the parts that matter.
     """
-    key = (url, language or "")
+    key = (video_id(url), language or "")
     if key not in _videos:
+        video = await asyncio.to_thread(_fetch, key[0], language)
         if len(_videos) >= MAX_CACHED_VIDEOS:
             _videos.pop(next(iter(_videos)))
-        _videos[key] = await asyncio.to_thread(_fetch, url, language)
+        _videos[key] = video
     video = _videos[key]
     note = f"\n\n(transcript in '{video.language}'{', machine-translated' if video.translated else ''})"
 
     if intervals:
-        blocks = []
-        for iv in intervals:
-            text = " ".join(t for start, end, t in video.segments if start <= iv.end_sec and end >= iv.start_sec)
-            if text:
-                blocks.append(f"[{_timestamp(iv.start_sec)}-{_timestamp(iv.end_sec)}]\n{text}")
-        return ("\n\n".join(blocks) or "No text in these intervals.") + note
+        return _excerpt(video, intervals) + note
 
     full = " ".join(t for _, _, t in video.segments)
     if len(full) <= MAX_TRANSCRIPT_CHARS:

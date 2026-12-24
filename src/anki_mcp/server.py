@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import os
+import time
 import tomllib
+import zlib
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -86,6 +90,8 @@ class App:
     images: ImageStore
     numbering: Counters
     no_dialog: set[str] = field(default_factory=set)  # kinds of change the user said not to be asked about again
+    asked: dict[str, float] = field(default_factory=dict)  # question -> when it went to the client
+    undoing: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 Ctx = Context[App]
@@ -107,43 +113,53 @@ def _can_ask(ctx: Ctx) -> bool:
 
 
 class _AskFirst(MCPError):
-    """Ends the tool call with an InputRequiredResult: the client shows the dialog and calls the tool again."""
+    """Ends the tool call: the user is asked in a dialog, and the call is made again with their answer."""
 
-    def __init__(self, result: InputRequiredResult):
+    def __init__(self, question: str, message: str):
         super().__init__(INTERNAL_ERROR, "confirmation dialog")
-        self.result = result
+        self.question = question
+        self.form = ElicitRequestFormParams(message=message, requested_schema=render_elicitation_schema(Confirmation))
 
 
-async def confirm(ctx: Ctx, kind: str, message: str) -> None:
+BY_ITSELF = 1.0  # seconds: no person reads a dialog and answers it faster
+# question -> the answer of a client before protocol 2026-07-28, during one tool call
+_answers: ContextVar[dict[str, Any]] = ContextVar("answers")
+
+
+async def confirm(ctx: Ctx, kind: str, message: str, about: str = "") -> None:
     """Ask the user in a dialog of their client before a change; raise ToolError unless they accept.
 
     The server cannot see the chat, so this is the one approval that does not depend on the model. Clients
     without form elicitation show no dialog, and neither does a kind the user ticked "don't ask again" for.
-    Call it before the first change of a tool call: from protocol 2026-07-28 on, the call ends here and the
-    client calls the tool again with the user's answer, so everything before it runs twice.
+    Call it before the first change of a tool call: the call ends here and is made again with the user's answer, so
+    everything before it runs twice and sees what changed while the dialog was open. The answer counts only for the
+    same question: 'about' is what the user agrees to beyond the message, and if either has changed in the
+    meantime they are asked again.
     """
     a = app(ctx)
     if kind in a.no_dialog or not _can_ask(ctx):
         return
-    if ctx.request_context.session.can_send_request:  # before 2026-07-28: the server asks the client directly
-        try:
-            result = await ctx.elicit(message, Confirmation)
-        except Exception as e:  # the client failed to show it: better nothing changes than a change nobody saw
-            raise ToolError(f"The confirmation dialog could not be shown ({e}). Nothing was changed.") from e
-        accepted = result.data if result.action == "accept" else None
-    else:
-        response = (ctx.input_responses or {}).get(kind)
-        if response is None:
-            params = ElicitRequestFormParams(message=message, requested_schema=render_elicitation_schema(Confirmation))
-            raise _AskFirst(InputRequiredResult(input_requests={kind: ElicitRequest(params=params)}))
-        answered = getattr(response, "action", None) == "accept"
-        accepted = Confirmation.model_validate(getattr(response, "content", None) or {}) if answered else None
-    if accepted is None:
+    question = f"{kind}-{zlib.crc32((message + about).encode()):08x}"
+    answer = {**(ctx.input_responses or {}), **_answers.get({})}.get(question)
+    if answer is None:
+        a.asked[question] = time.monotonic()
+        raise _AskFirst(question, message)
+    seconds = time.monotonic() - a.asked.pop(question, 0)
+    if isinstance(answer, Exception):  # better nothing changes than a change nobody saw
+        raise ToolError(f"The confirmation dialog could not be shown ({answer}). Nothing was changed.") from answer
+    if getattr(answer, "action", None) != "accept":
+        if seconds < BY_ITSELF:
+            raise ToolError(
+                "Nothing was changed: the user's app turned the confirmation dialog down by itself, without showing "
+                "it. The Claude app does so in threads of a project, for example. Tell the user this, and that it "
+                "works in a normal chat on their computer."
+                + (" Or they tell you to add the cards directly." if kind == "commit" else "")
+            )
         raise ToolError(
             "The user did not confirm in the dialog, so nothing was changed. Do not call this again unless the "
             "user asks for it."
         )
-    if accepted.dont_ask_again:
+    if Confirmation.model_validate(getattr(answer, "content", None) or {}).dont_ask_again:
         a.no_dialog.add(kind)
 
 
@@ -160,6 +176,8 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
     images = ImageStore(pictures_folder())
     images.tidy()
     url = os.environ.get("ANKI_CONNECT_URL") or DEFAULT_ANKI_CONNECT_URL
+    if "://" not in url:
+        url = f"http://{url}"
     # A proxy from the environment must not get the requests to Anki on this computer: it could not reach it.
     async with httpx.AsyncClient(timeout=30.0, trust_env=not is_local(url)) as http:
         anki = AnkiClient(http, url)
@@ -174,7 +192,7 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
 
 
 def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
-    """Replace every $ref with the definition it points to and drop $defs."""
+    """Replace every $ref with the definition it points to and drop $defs, and the titles that only repeat names."""
     defs = schema.get("$defs", {})
 
     def resolve(node: Any) -> Any:
@@ -185,7 +203,8 @@ def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
         if "$ref" in node:
             target = resolve(defs[node["$ref"].rsplit("/", 1)[-1]])
             return {**target, **{k: resolve(v) for k, v in node.items() if k != "$ref"}}
-        return {k: resolve(v) for k, v in node.items() if k != "$defs"}
+        # A parameter can be called "title" too: then the value is its schema, not a text.
+        return {k: resolve(v) for k, v in node.items() if k != "$defs" and not (k == "title" and isinstance(v, str))}
 
     return resolve(schema)
 
@@ -199,10 +218,19 @@ class AnkiServer(MCPServer):
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[App, Any] | None = None
     ) -> CallToolResult | InputRequiredResult:
-        try:
-            return await super().call_tool(name, arguments, context)
-        except _AskFirst as ask:
-            return ask.result
+        _answers.set({})
+        while True:
+            try:
+                return await super().call_tool(name, arguments, context)
+            except _AskFirst as ask:
+                session = context.request_context.session if context else None
+                if context is None or session is None or not session.can_send_request:
+                    return InputRequiredResult(input_requests={ask.question: ElicitRequest(params=ask.form)})
+                try:  # before protocol 2026-07-28 the server asks the client itself, then makes the call again
+                    asked = session.elicit_form(ask.form.message, ask.form.requested_schema, context.request_id)
+                    _answers.get()[ask.question] = await asked
+                except Exception as e:  # noqa: BLE001  confirm() reports it
+                    _answers.get()[ask.question] = e
 
 
 def _version() -> str:

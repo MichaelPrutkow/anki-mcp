@@ -1,10 +1,15 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
+from packaging import tags
+from packaging.markers import Marker
+from packaging.utils import parse_wheel_filename
 
 from anki_mcp import collection, drafts, images, stats, youtube  # noqa: F401  importing registers the tools
 from anki_mcp.server import mcp
@@ -17,6 +22,31 @@ def test_requirements_match_the_lockfile() -> None:
     # server.py installs from requirements.txt when only Anki's Python is there.
     exported = subprocess.run(EXPORT, cwd=ROOT, capture_output=True, text=True, check=True).stdout
     assert (ROOT / "requirements.txt").read_text() == exported, f"Run: {' '.join(EXPORT)} > requirements.txt"
+
+
+@pytest.mark.parametrize(
+    ("system", "machine"), [("darwin", "arm64"), ("darwin", "x86_64"), ("linux", "x86_64"), ("linux", "aarch64")]
+)
+def test_every_pinned_version_comes_ready_built_for_ankis_python(system: str, machine: str) -> None:
+    # Without uv the launcher installs prebuilt wheels only, and nobody should need a compiler with uv either.
+    if system == "darwin":
+        platforms = list(tags.mac_platforms((13, 0), machine))  # the oldest macOS that Anki runs on
+    else:
+        platforms = [f"manylinux_2_{minor}_{machine}" for minor in range(17, 36)] + [f"manylinux2014_{machine}"]
+    fits = {*tags.cpython_tags((3, 13), platforms=platforms), *tags.compatible_tags((3, 13), platforms=platforms)}
+    here = {
+        "sys_platform": system,
+        "platform_machine": machine,
+        "python_version": "3.13",
+        "python_full_version": "3.13.0",
+    }
+    here |= {"platform_python_implementation": "CPython", "implementation_name": "cpython"}
+    locked = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    wheels = {(p["name"], p["version"]): [w["url"].rsplit("/", 1)[-1] for w in p.get("wheels", [])] for p in locked}
+    pins = re.findall(r"^([\w.-]+)==(\S+)(?: ; (.+?))? \\$", (ROOT / "requirements.txt").read_text(), re.MULTILINE)
+    needed = {(name, version) for name, version, marker in pins if not marker or Marker(marker).evaluate(here)}
+    assert len(needed) > 25 and len({name for name, _ in needed}) == len(needed)
+    assert [pin for pin in sorted(needed) if not any(parse_wheel_filename(w)[3] & fits for w in wheels[pin])] == []
 
 
 def test_the_evals_mock_the_tools_the_server_has() -> None:

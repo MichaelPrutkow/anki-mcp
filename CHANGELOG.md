@@ -1,5 +1,108 @@
 # Changelog
 
+## 3.6.0 (unreleased)
+
+Safety
+
+- Every change goes into the undo journal before it is made, not after Anki has answered. When Anki answered
+  too late or you pressed Esc, notes were changed or deleted and nothing could bring the old text back.
+- `undo` looks at what is in Anki now. It takes back what the batch did and leaves alone what you wrote,
+  moved or studied since. Before, it went by the time of the last change: it refused after a change of the
+  plugin's own, and deleted an edit you made in the first minute.
+- `undo` of a commit no longer deletes copies you made in Anki of a card the plugin added.
+- An undo can be undone, and a batch in steps: what was left alone or failed the first time is still there for
+  the next call. A forced undo that overwrites newer text can be taken back too.
+- Deleted cards come back suspended and in their own decks if they were, also from a Custom Study deck, and next
+  to a card that says the same.
+- No card number is there twice after an undo. A note that comes back gets the next number if another card has
+  its own by now.
+- A dialog answers only for what it showed. What was edited in Anki or added to the draft while it was open is
+  left alone, and "Don't ask again" for deleting no longer covers a forced undo of cards you studied.
+- A PostScript file that is named like a picture is no longer opened. Ghostscript would have run it.
+- Masks are not put on a picture that was changed since, and `stage_image` does not follow a link that forwards
+  into your own network.
+- The launcher deletes every variable of your shell that it does not know by name, without looking at it.
+
+New
+
+- `undo` without a batch id lists the latest 20 changes, so you can also take back one from an earlier chat.
+- `search_notes` with `html` shows fields as Anki stores them, and it names the pictures of a note. Without it
+  Claude did not see lists, bold text and pictures, and lost them when it corrected a card. `update_notes`
+  now also says when a picture or sound is no longer on a card.
+- `stats` lists the cards you flagged red first, and counts answers you gave early in a filtered deck.
+- A note that moves into another deck with card numbers gets the next number there.
+- `draft_edit` finds text the way it is shown, also across lines and with `&` and `<`.
+- `stage_image` also opens AVIF, TIFF and BMP, and says what to do with an SVG file or the link of a web page.
+- When the Claude app declines a confirmation by itself, as in threads of a project, Claude now tells you so
+  and where it works. Before, it took that for your no.
+
+Fixed on cards
+
+- `x<y` and `i<n` cut off the rest of the card in Anki, while the preview showed all of it.
+- `}}` in a formula or in code ended the cloze around it too early.
+- `%` in a formula made the rest of it disappear.
+- Formulas with every backslash doubled showed up as source text.
+- Code in `<pre>` lost its indentation.
+- `E = h\nu` turned into `E = hu`: `\nu`, `\ne` and `\ni` are repaired now too.
+- `&notEmpty` in code showed up as `¬Empty`, because a browser reads the start of it as a name for a sign.
+- Claude is told about more that Anki does not show as meant: Markdown, a `::` that turns half of an answer
+  into its hint, misspelled clozes, `$2^n$`, `&`, `#`, double exponents in formulas, and commands inside `\text{}`.
+  `update_notes` only names what the change brings, not what the card had before.
+- The preview, `search_notes` and `export_notes` no longer show 2<sup>8</sup> as 28 or run table cells
+  together. The preview keeps the indentation of code.
+- `export_notes` writes tables as Markdown tables and links pictures to Anki's media folder.
+- In numbered decks and inside a draft, the same question about another picture was refused as a duplicate.
+- `replace` in `draft_edit` changed the masks of image occlusion cards when it looked for a word like "left".
+- Text like `[image: heart.png]`, which only stands for a picture when Claude reads a card, no longer gets into a
+  field in place of the picture.
+- Tags with a space in them stay one tag, with `_`, as in Anki.
+
+Pictures and PDFs
+
+- PDF figures come with what belongs to them: the numbers and names of the axes, the labels of arrows, the names
+  of bars and slices. Titles, questions, lists and running text next to them stay out.
+- They are found and cut out in the right place on turned pages, pages with a crop box and slides with a frame or a
+  coloured bar. Captions with a tab or for two pictures are recognised. `pdf_figures` says when it left pages out.
+- Masks find formulas, minus signs, umlauts, upward axis names and labels that are part of longer ones, and they
+  cover the letters in plots by matplotlib and in PDFs made by macOS, where half a line stayed readable.
+- A label that stands on a picture twice needs a mask at each place. The result says which labels can still be read.
+- An animated GIF stays animated. Photos in a wide colour space no longer look pale.
+
+YouTube
+
+- `youtube_transcript` prefers a transcript somebody wrote in the video's own language to one a machine heard or
+  translated, and takes `en-US` where you ask for `en`.
+- It gives up when YouTube does not answer, says when YouTube blocks your connection, and no longer passes an
+  empty answer on as a transcript. A long part comes in pieces of 30,000 characters.
+
+Fixed elsewhere
+
+- `undo` of `organize_notes` works after one of the notes was deleted. It finds decks that were renamed since,
+  and names decks that are empty now.
+- `undo` of a text change keeps the card number.
+- `stats` failed on collections with many reviews. It now takes about a fifth of the time. Its true retention is
+  counted by the rule Anki uses, and rescheduled cards are no reviews any more.
+- After Anki was started by the plugin, the first call no longer comes too early.
+- When Anki is busy syncing, waits at the profile chooser or wants an editor window closed, the message says so.
+- Waiting for another Claude session no longer blocks the whole server when you press Esc.
+- A cut-off `draft_commit` is finished by the next one, without adding a card twice, also when several cards ask the
+  same question.
+- Deck names with a no-break space or with `ß` are found.
+- A regular expression that never ends is stopped after two seconds.
+- New note types and renamed fields in Anki are noticed right away.
+- A damaged draft or counter file no longer stops the server or the tools.
+- Two sessions that start at the same time without uv no longer break each other's installation, and different
+  versions of the plugin no longer share one environment. A slow first download goes on after the Claude app gave
+  up waiting for it.
+- Without uv, a Python file in the folder Claude was opened in is no longer run during the installation.
+- The plugin installs on Intel Macs again. It needs macOS 13.
+
+Under the hood
+
+- With uv, no `uv` process stays in memory next to the server.
+- The tests cover both versions of the MCP protocol for every dialog, and starts of the launcher from an empty
+  folder.
+
 ## 3.5.2 (2026-12-08)
 
 Taken back

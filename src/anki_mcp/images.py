@@ -4,35 +4,43 @@ open, and Anki gets a copy when a card that uses one is committed."""
 import asyncio
 import base64
 import io
+import ipaddress
 import json
 import os
 import re
-import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import httpx
 from mcp.server.mcpserver import Image as McpImage
 from mcp.server.mcpserver.exceptions import ToolError
-from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageCms, ImageOps, PngImagePlugin, UnidentifiedImageError
 from pydantic import Field
 
 from anki_mcp import pdf
 from anki_mcp.server import DRAFT, DRAFT_WEB, READ_ONLY, App, Ctx, app, tool
-from anki_mcp.text import IMAGE_SRC, image_name
+from anki_mcp.text import IMAGE_SRC, count, image_name, label_text
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".tif", ".tiff", ".bmp"}
+# What a picture may be, whatever its file is called. Pillow knows more, but it hands PostScript to Ghostscript, which
+# runs it as a program.
+IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "AVIF", "TIFF", "BMP", "ICO")
 MAX_DOWNLOAD_BYTES = 10_000_000
+MAX_DOWNLOAD_SECONDS = 120
 MAX_PX = 1200
 THUMBNAIL_PX = 512
 PREVIEW_DAYS = 14  # pictures of the masks are only for looking at while a card is drafted
+PngImagePlugin.MAX_TEXT_CHUNK = 20_000_000  # drawing programs put their whole file into a PNG, Pillow stops at 1 MB
 
 
 @dataclass
@@ -58,17 +66,27 @@ class ImageStore:
         self._labels = folder / ".labels"
 
     def save(
-        self, image: Image.Image, name: str, labels: list[dict[str, Any]] | None = None, photo: bool = False
+        self,
+        image: Image.Image,
+        name: str,
+        labels: list[dict[str, Any]] | None = None,
+        photo: bool = False,
+        animation: tuple[bytes, str] | None = None,
     ) -> StagedImage:
         """Save under the given name. If a different image already has that name, a number is appended.
 
-        Drawings become PNG. A photo stays JPEG: as PNG it would be many times the size in every sync.
+        Drawings become PNG. A photo stays JPEG: as PNG it would be many times the size in every sync. An animation is
+        kept as the file it came in (its bytes and suffix), the image is its first frame.
         """
         self._labels.mkdir(parents=True, exist_ok=True)
-        data, suffix = (jpeg_bytes(image), "jpg") if photo else (png_bytes(image), "png")
+        data, suffix = animation or ((jpeg_bytes(image), "jpg") if photo else (png_bytes(image), "png"))
         stem, n = _file_stem(name), 1
+        # New names are in lower case. "Heart.png" from an earlier version keeps its name: on a Mac "heart.png" would
+        # open it too, on a phone there would be no such picture.
+        there = {file.name.lower(): file.name for file in self.folder.iterdir()}
         while True:
             filename = f"{stem}.{suffix}" if n == 1 else f"{stem}-{n}.{suffix}"
+            filename = there.get(filename, filename)
             path = self.folder / filename
             if not path.exists() or path.read_bytes() == data:
                 break
@@ -106,7 +124,7 @@ class ImageStore:
         if not self.has(name):
             raise ToolError(f"There is no image '{name}' in {self.folder}. Create it with stage_image or render_graph.")
         path = self.folder / name
-        with Image.open(path) as img:
+        with open_image(path, name) as img:
             width, height = img.size
         label_file = self._labels / f"{name}.json"
         labels = json.loads(label_file.read_text(encoding="utf-8")) if label_file.exists() else []
@@ -119,7 +137,8 @@ class ImageStore:
 def _file_stem(name: str) -> str:
     stem = Path(name).stem if Path(name).suffix.lower() in IMAGE_SUFFIXES else name
     ascii_only = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode()
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_only).strip("-")[:60] or "image"
+    # One case only: "Heart.png" and "heart.png" are one file on macOS and Windows, but two on a phone.
+    return re.sub(r"[^a-z0-9_-]+", "-", ascii_only.lower()).strip("-")[:60] or "image"
 
 
 def pictures_folder() -> Path:
@@ -171,6 +190,11 @@ async def upload_images(a: App, names: list[str]) -> dict[str, str]:
     return {name: result for name, result in zip(sent, results, strict=True) if isinstance(result, str)}
 
 
+async def in_media(a: App, names: set[str]) -> set[str]:
+    """Which of these image files Anki's media folder has."""
+    return names & set(await a.anki.invoke("getMediaFilesNames", pattern="*")) if names else set()
+
+
 def png_bytes(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
@@ -183,13 +207,51 @@ def jpeg_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
+@contextmanager
+def open_image(file: Path | io.BytesIO, source: str) -> Generator[Image.Image, None, None]:
+    """Open a picture that comes from the user or the web. A damaged one gives an error that names its source."""
+    try:
+        with Image.open(file, formats=IMAGE_FORMATS) as img:
+            yield img
+    except UnidentifiedImageError:
+        raise ToolError(f"'{source}' is not an image that can be opened ({', '.join(IMAGE_FORMATS)}).") from None
+    except (OSError, ValueError, SyntaxError, IndexError, struct.error, Image.DecompressionBombError) as exc:
+        raise ToolError(f"'{source}' could not be read as an image: {exc}") from None
+
+
 def flatten(image: Image.Image) -> Image.Image:
     """The image as RGB, upright, and white where it was transparent (plain conversion would make that black)."""
     image = ImageOps.exif_transpose(image)  # phone photos store their rotation next to the pixels
+    if image.mode.startswith("I"):  # 16 bits of grey (X-rays, microscopes), which convert() would cut off at 255
+        image = image.convert("I").point(lambda grey: grey * (1 / 257)).convert("L")
+    if image.mode == "F":  # measured values instead of shades: black is the lowest, white the highest
+        low, high = cast(tuple[float, float], image.getextrema())
+        scale = 255 / ((high - low) or 1)
+        image = image.point(lambda value: value * scale - low * scale).convert("L")
     if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
-        layer = image.convert("RGBA")
+        layer = _to_srgb(image.convert("RGBA"))
         return Image.alpha_composite(Image.new("RGBA", layer.size, "white"), layer).convert("RGB")
-    return image.convert("RGB")
+    return _to_srgb(image).convert("RGB")
+
+
+def _to_srgb(image: Image.Image) -> Image.Image:
+    """The image in the colour space every viewer assumes. Phones and Macs save in a wider one (Display P3), and read
+    as sRGB that looks pale."""
+    icc = image.info.pop("icc_profile", None)
+    if not icc:
+        return image
+    try:
+        profile = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+        if "sRGB" in ImageCms.getProfileDescription(profile):
+            return image
+        image = image.convert("RGB") if image.mode == "P" else image
+        mode = "RGBA" if image.mode == "RGBA" else "RGB"
+        convert = ImageCms.buildTransform(profile, ImageCms.createProfile("sRGB"), image.mode, mode)
+    except (ImageCms.PyCMSError, OSError):  # a broken profile, or one for another kind of image
+        return image
+    converted = convert.apply(image)
+    del converted.info["icc_profile"]  # of no use in the file, it is what every viewer assumes
+    return converted
 
 
 def downscale(image: Image.Image, max_px: int) -> Image.Image:
@@ -204,21 +266,13 @@ def thumbnail(image: Image.Image) -> McpImage:
     return McpImage(data=png_bytes(downscale(image, THUMBNAIL_PX)), format="png")
 
 
-def trim(image: Image.Image, margin: int = 8) -> Image.Image:
-    """Cut away a uniform border (the colour of the top-left pixel)."""
+def trim(image: Image.Image, margin: int = 8) -> tuple[Image.Image, pdf.Box]:
+    """Cut away a uniform border (the colour of the top-left pixel). Returns what is left, and which part that is."""
     background = Image.new(image.mode, image.size, image.getpixel((0, 0)))
-    box = ImageChops.difference(image, background).getbbox()
-    if not box:
-        return image
-    left, top, right, bottom = box
-    return image.crop(
-        (
-            max(left - margin, 0),
-            max(top - margin, 0),
-            min(right + margin, image.width),
-            min(bottom + margin, image.height),
-        )
-    )
+    w, h = image.size
+    left, top, right, bottom = ImageChops.difference(image, background).getbbox() or (0, 0, w, h)
+    box = max(left - margin, 0), max(top - margin, 0), min(right + margin, w), min(bottom + margin, h)
+    return image.crop(box), (box[0] / w, box[1] / h, box[2] / w, box[3] / h)
 
 
 def resolve_path(source: str, suffixes: set[str]) -> Path:
@@ -236,9 +290,34 @@ def resolve_path(source: str, suffixes: set[str]) -> Path:
     )
 
 
+async def _is_local(url: httpx.URL) -> bool:
+    """Whether a link leads to this computer or into the local network."""
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(url.raw_host, None)
+    except OSError:  # an unknown name leads nowhere
+        return False
+    addresses = {str(address[0]).partition("%")[0] for *_, address in found}
+    return any(not ipaddress.ip_address(address).is_global for address in addresses)
+
+
 async def _download(url: str) -> bytes:
+    link = httpx.URL(url)
+
+    async def stay_outside(request: httpx.Request) -> None:
+        # A website must not make this computer read what only it can reach, such as Anki or the router.
+        if request.url.host != link.host and await _is_local(request.url) and not await _is_local(link):
+            raise ToolError(
+                f"The link leads on to '{request.url.host}' in the local network, so it was not opened. "
+                "Ask the user for the image file."
+            )
+
     data = bytearray()
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http, http.stream("GET", url) as response:
+    hooks = {"request": [stay_outside]}  # called for every redirect
+    async with (
+        asyncio.timeout(MAX_DOWNLOAD_SECONDS),
+        httpx.AsyncClient(timeout=20, follow_redirects=True, event_hooks=hooks) as http,
+        http.stream("GET", url) as response,
+    ):
         response.raise_for_status()
         async for chunk in response.aiter_bytes():
             data += chunk
@@ -247,21 +326,81 @@ async def _download(url: str) -> bytes:
     return bytes(data)
 
 
-async def load_image(source: str) -> tuple[Image.Image, bool]:
-    """The image, and whether it is a photo (a JPEG)."""
+@dataclass
+class Picture:
+    """A picture cut to size, how to save it, and what Claude has to know about it."""
+
+    image: Image.Image
+    labels: list[dict[str, Any]] = field(default_factory=list)
+    photo: bool = False
+    animation: tuple[bytes, str] | None = None
+    notes: list[str] = field(default_factory=list)
+
+
+async def _read(source: str) -> bytes:
+    if not source.startswith(("http://", "https://")):
+        path = resolve_path(source, IMAGE_SUFFIXES)
+        try:
+            return await asyncio.to_thread(path.read_bytes)
+        except OSError as exc:
+            raise ToolError(f"'{source}' could not be read: {exc}") from None
     try:
-        if source.startswith(("http://", "https://")):
-            file: Any = io.BytesIO(await _download(source))
-        else:
-            file = resolve_path(source, IMAGE_SUFFIXES)
-        with Image.open(file) as img:
-            return flatten(img), img.format == "JPEG"
-    except httpx.HTTPError as exc:
-        raise ToolError(f"Could not download '{source}': {exc or type(exc).__name__}") from None
-    except UnidentifiedImageError:
-        raise ToolError(f"'{source}' is not an image.") from None
-    except (OSError, Image.DecompressionBombError) as exc:  # cut off, damaged, or far too large to open
-        raise ToolError(f"'{source}' could not be read as an image: {exc}") from None
+        return await _download(source)
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as exc:
+        raise ToolError(f"Could not download '{source}': {str(exc) or type(exc).__name__}") from None
+
+
+def _from_image(data: bytes, source: str, box: pdf.Box | None) -> Picture:
+    """A picture file, or a part of it. Without a part, only its empty border is cut off."""
+    start = data[:1000].lower()
+    if b"<svg" in start:
+        raise ToolError(f"'{source}' is an SVG file, and only pictures made of pixels can be opened. Get it as a PNG.")
+    if b"<!doctype html" in start or b"<html" in start:
+        raise ToolError(f"'{source}' is a web page. Pass the link of the picture itself, which usually ends in .png.")
+    with open_image(io.BytesIO(data), source) as img:
+        kind = img.format or ""
+        # Phones put several pictures into one JPEG (MPO). WebP is "VP8 " if it was saved like a JPEG, else "VP8L".
+        photo = kind in ("JPEG", "MPO", "AVIF") or (kind == "WEBP" and re.findall(rb"VP8[ L]", data)[:1] == [b"VP8 "])
+        moves = kind in ("GIF", "PNG", "WEBP") and getattr(img, "is_animated", False)
+        pages = getattr(img, "n_frames", 1) if kind in ("AVIF", "TIFF") else 1
+        image = flatten(img)
+    notes = [f"Only the first of the {pages} pictures in this file was saved."] if pages > 1 else []
+    if moves:
+        if not box and len(data) <= MAX_DOWNLOAD_BYTES and max(image.size) <= MAX_PX:
+            return Picture(image, animation=(data, kind.lower()), notes=["It is an animation and plays on the card."])
+        notes.append(
+            f"Only the first frame of this animation was saved. It is kept whole up to {MAX_PX} px and 10 MB, "
+            "if no region is given."
+        )
+    w, h = image.size
+    if box:
+        left, top = min(round(box[0] * w), w - 1), min(round(box[1] * h), h - 1)
+        image = image.crop((left, top, max(round(box[2] * w), left + 1), max(round(box[3] * h), top + 1)))
+    else:
+        image, part = trim(image)
+        region = ", ".join(f"{v:.3g}" for v in part)
+        if region != "0, 0, 1, 1":
+            notes.append(
+                f"An empty border was cut off, this is region [{region}] of the file. "
+                "Pass region [0, 0, 1, 1] to keep all of it."
+            )
+    return Picture(downscale(image, MAX_PX), photo=photo, notes=notes)
+
+
+def _from_pdf(path: Path, figure: str | None, page: int | None, box: pdf.Box | None) -> Picture:
+    """A page of a PDF or a figure on it, or a part of either."""
+    if figure:
+        page = pdf.page_of(figure)
+        left, top, right, bottom = pdf.figure_box(path, figure)
+    elif page:
+        left, top, right, bottom = 0, 0, 1, 1
+    else:
+        raise ToolError("For a PDF, pass 'figure' (an id from pdf_figures) or 'page'.")
+    if box:
+        w, h = right - left, bottom - top
+        left, top, right, bottom = left + box[0] * w, top + box[1] * h, left + box[2] * w, top + box[3] * h
+    image, labels = pdf.crop(path, page, (left, top, right, bottom))
+    return Picture(downscale(image, MAX_PX), labels)
 
 
 def _box(region: list[float] | None) -> pdf.Box | None:
@@ -284,12 +423,20 @@ def _saved(a: App, image: StagedImage, tag: str) -> str:
 
 GRAPH_PAD = 0.06  # inches; without it, node outlines at the edge get cut off
 GRAPH_STYLE = (
-    f'graph [pad={GRAPH_PAD}, dpi=200, bgcolor="white", fontname="Helvetica"];'
+    'graph [dpi=200, bgcolor="white", fontname="Helvetica"];'
     ' node [fontname="Helvetica", fontsize=16, penwidth=1.6];'
     ' edge [fontname="Helvetica", fontsize=14, penwidth=1.6, arrowsize=0.8];'
 )
-# also <IMG SRC="..."> in an HTML-like label
-_FILE_ATTRIBUTES = re.compile(r"\b(image|shapefile|imagepath|fontpath|imagescale)\s*=|<\s*img\b", re.IGNORECASE)
+# What decides where the nodes are in the picture. Unlike the style, the source cannot change it: options of the
+# command overrule what a graph says about itself.
+GRAPH_FRAME = (f"-Gpad={GRAPH_PAD}", "-Gmargin=", "-Grotate=0", "-Gviewport=")
+# Everything up to the brace that opens the graph. One in a comment or in the graph's name does not.
+_GRAPH_START = re.compile(r'(?:(?>/\*.*?\*/|//[^\n]*|^#[^\n]*|"(?:\\.|[^"\\])*"|[^{"]))*?\{', re.DOTALL | re.MULTILINE)
+# With this in its environment Graphviz takes itself for a web server and opens no file that the DOT source names.
+# Looking for such attributes in the source is no way out: "im"+"age"=... means image=...
+NO_FILES = {"SERVER_NAME": "anki-mcp"}
+# All that Graphviz needs from the environment: where it finds its plugins and fonts.
+DOT_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "XDG_CACHE_HOME", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "GVBINDIR")
 
 
 def dot_command() -> str | None:
@@ -299,53 +446,58 @@ def dot_command() -> str | None:
 
 def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
     """Render DOT in the plugin's style. Returns the image and the node boxes as fractions of the image."""
-    if _FILE_ATTRIBUTES.search(source):
-        raise ToolError("DOT that reads files (image, shapefile, <IMG> in a label, ...) is not allowed.")
-    brace = source.find("{")
-    if brace < 0:
+    start = _GRAPH_START.match(source)
+    if not start:
         raise ToolError("Not a DOT graph: '{' is missing.")
     dot = dot_command()
     if not dot:
         raise ToolError("Graphviz is not installed. Ask the user to install it (macOS: brew install graphviz).")
 
     with tempfile.TemporaryDirectory() as tmp:
-        png, plain = Path(tmp, "g.png"), Path(tmp, "g.txt")
+        png, layout = Path(tmp, "g.png"), Path(tmp, "g.json")
         try:
             run = subprocess.run(
-                [dot, "-Tpng", "-o", str(png), "-Tplain", "-o", str(plain)],
-                input=(source[: brace + 1] + GRAPH_STYLE + source[brace + 1 :]).encode(),
+                [dot, *GRAPH_FRAME, "-Tpng", "-o", str(png), "-Tjson0", "-o", str(layout)],
+                input=(start[0] + GRAPH_STYLE + source[start.end() :]).encode(),
                 capture_output=True,
                 timeout=10,
                 check=False,
+                env={name: os.environ[name] for name in DOT_ENV if name in os.environ} | NO_FILES,
             )
         except subprocess.TimeoutExpired:
             raise ToolError("Graphviz took longer than 10 seconds. Make the graph smaller.") from None
+        errors = run.stderr.decode(errors="replace").strip()
+        if "file loading is disabled" in errors:
+            raise ToolError("DOT that reads files (image, shapefile, <IMG> in a label, ...) is not allowed.")
         if run.returncode != 0:
-            raise ToolError("Graphviz error: " + run.stderr.decode(errors="replace").strip())
+            raise ToolError("Graphviz error: " + errors)
         with Image.open(png) as img:
             image = img.convert("RGB")
-        lines = plain.read_text(encoding="utf-8").splitlines()
+        return image, _node_boxes(json.loads(layout.read_text(encoding="utf-8", errors="replace")))
 
-    # -Tplain gives inches from the bottom left, without the padding around the drawing.
-    width = height = 1.0
-    labels = []
-    for line in lines:
-        parts = shlex.split(line)
-        if parts[0] == "graph":
-            width, height = float(parts[2]) + 2 * GRAPH_PAD, float(parts[3]) + 2 * GRAPH_PAD
-        elif parts[0] == "node":
-            name, x, y, w, h, text = parts[1], *map(float, parts[2:6]), parts[6]
-            labels.append(
-                {
-                    "name": name,
-                    "text": text,
-                    "left": (x + GRAPH_PAD - w / 2) / width,
-                    "top": 1 - (y + GRAPH_PAD + h / 2) / height,
-                    "width": w / width,
-                    "height": h / height,
-                }
-            )
-    return image, labels
+
+def _node_boxes(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """The nodes of a graph (as -Tjson0 describes it) with their text and place, as fractions of the image."""
+    # Positions are points from the bottom left, sizes are inches, and the padding around the drawing is not in them.
+    x0, y0, x1, y1 = (float(v) / 72 for v in graph["bb"].split(","))
+    width, height = x1 - x0 + 2 * GRAPH_PAD, y1 - y0 + 2 * GRAPH_PAD
+    boxes = []
+    for node in graph.get("objects", []):
+        if "pos" not in node:  # a subgraph
+            continue
+        x, y = (float(v) / 72 for v in node["pos"].rstrip("!").split(",")[:2])
+        w, h = float(node["width"]), float(node["height"])
+        boxes.append(
+            {
+                "name": node["name"],
+                "text": label_text(node["label"], node["name"]),
+                "left": (x - x0 + GRAPH_PAD - w / 2) / width,
+                "top": 1 - (y - y0 + GRAPH_PAD + h / 2) / height,
+                "width": w / width,
+                "height": h / height,
+            }
+        )
+    return boxes
 
 
 # --- tools ---------------------------------------------------------------------------
@@ -354,7 +506,9 @@ def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
 @tool("Save an image for a card", DRAFT_WEB)
 async def stage_image(
     ctx: Ctx,
-    source: Annotated[str, Field(description="Image or PDF on the user's computer (absolute path), or an image URL")],
+    source: Annotated[
+        str, Field(description="Image or PDF on the user's computer (absolute path), or the URL of an image file")
+    ],
     name: Annotated[str, Field(description="Short file name, e.g. 'mitral-valve'")],
     figure: Annotated[str | None, Field(description="PDF: figure id from pdf_figures, e.g. 'p3f1'")] = None,
     page: Annotated[int | None, Field(ge=1, description="PDF: page number, when no figure is given")] = None,
@@ -363,7 +517,8 @@ async def stage_image(
         Field(
             min_length=4,
             max_length=4,
-            description="Part to cut out: [left, top, right, bottom] as fractions (0-1) of the page or image",
+            description="Part to cut out: [left, top, right, bottom] as fractions (0-1) of the page or image, or of "
+            "the figure if one is given",
         ),
     ] = None,
 ) -> list[Any]:
@@ -373,29 +528,26 @@ async def stage_image(
     """
     a = app(ctx)
     box = _box(region)
-    labels: list[dict[str, Any]] = []
-    photo = False
+    # In a thread: a large picture or page takes seconds, and no other call should wait for that.
     if source.lower().endswith(".pdf"):
         path = resolve_path(source, {".pdf"})
-        if figure:
-            page = pdf.page_of(figure)
-            box = await asyncio.to_thread(pdf.figure_box, path, figure)
-        elif page is None:
-            raise ToolError("For a PDF, pass 'figure' (an id from pdf_figures) or 'page'.")
-        image, labels = await asyncio.to_thread(pdf.crop, path, page, box or (0, 0, 1, 1))
+        picture = await asyncio.to_thread(_from_pdf, path, figure, page, box)
     else:
-        image, photo = await load_image(source)
-        if box:
-            w, h = image.size
-            image = image.crop((round(box[0] * w), round(box[1] * h), round(box[2] * w), round(box[3] * h)))
+        picture = await asyncio.to_thread(_from_image, await _read(source), source, box)
+    staged = a.images.save(picture.image, name, picture.labels, picture.photo, picture.animation)
+    return [" ".join([_saved(a, staged, staged.tag()), *picture.notes]), thumbnail(picture.image)]
+
+
+def _named(pages: list[int]) -> str:
+    """The pages in words, such as page 3 or pages 2-5,8."""
+    runs: list[list[int]] = []
+    for page in pages:
+        if runs and page == runs[-1][-1] + 1:
+            runs[-1].append(page)
         else:
-            image = trim(image)
-    staged = a.images.save(downscale(image, MAX_PX), name, labels, photo=photo)
-    return [_saved(a, staged, staged.tag()), thumbnail(image)]
-
-
-def _consecutive(pages: list[int]) -> bool:
-    return pages[-1] - pages[0] == len(pages) - 1
+            runs.append([page])
+    spans = ",".join(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]) for run in runs)
+    return f"page{'s' if len(pages) > 1 else ''} {spans}"
 
 
 @tool("Find figures in a PDF", READ_ONLY)
@@ -409,27 +561,26 @@ async def pdf_figures(
 ) -> list[Any]:
     """List the figures (diagrams, photos, plots) on PDF pages with their ids, regions and captions."""
     pdf_path = resolve_path(path, {".pdf"})
-    selected, figures, left_out = await asyncio.to_thread(pdf.find_figures, pdf_path, pages)
-    if left_out:
-        where = f"pages {selected[0]}-{selected[-1]}" if _consecutive(selected) else "the pages searched"
-    else:
-        where = f"page {pages}" if pages.strip().isdigit() else f"pages {pages}"
-    if figures:
-        count = "1 figure" if len(figures) == 1 else f"{len(figures)} figures"
-        lines = [f"{count} on {where}. Pass the id to stage_image as 'figure':"]
-        for f in figures:
+    found = await asyncio.to_thread(pdf.find_figures, pdf_path, pages)
+    where = _named(found.pages)
+    if found.figures:
+        lines = [f"{count(len(found.figures), 'figure')} on {where}. Pass the id to stage_image as 'figure':"]
+        for f in found.figures:
             region = ", ".join(f"{v:.2f}" for v in f.box)
             lines.append(f"{f.id}: region [{region}]" + (f', caption "{f.caption}"' if f.caption else ""))
     else:
-        lines = [f"No figures found on {where}. Call again with show_page=true and cut out a region with stage_image."]
-    if left_out:
+        hint = "Cut" if show_page else "Call again with show_page=true and cut"
+        lines = [f"No figures found on {where}. {hint} out a region with stage_image."]
+    if found.left_out:
         lines.append(
-            f"Only the first {pdf.MAX_PAGES} of the {len(selected) + left_out} pages asked for were searched. "
-            f"Call again for the pages after {selected[-1]}."
+            f"Only the first {pdf.MAX_PAGES} of the {len(found.pages) + found.left_out} pages asked for were searched. "
+            f"Call again for the pages after {found.pages[-1]}."
         )
+    if max(int(number) for number in re.findall(r"\d+", pages)) > found.page_count:
+        lines.append(f"The PDF has only {count(found.page_count, 'page')}.")
     out: list[Any] = ["\n".join(lines)]
     if show_page:
-        image = await asyncio.to_thread(pdf.overview, pdf_path, selected[0], figures)
+        image = await asyncio.to_thread(pdf.overview, pdf_path, found.pages[0], found.figures)
         out.append(McpImage(data=png_bytes(downscale(image, 1000)), format="png"))
     return out
 

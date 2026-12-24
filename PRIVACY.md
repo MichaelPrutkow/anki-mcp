@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Anki MCP, last updated 6 December 2026*
+*Anki MCP, last updated 23 December 2026*
 
 Anki MCP is a Claude plugin and MCP server that runs on your own computer. It has no account, no
 analytics and no telemetry. It sends nothing to me or to anyone else for tracking.
@@ -16,33 +16,41 @@ deletes notes it created itself.
 
 - **Drafts**, cards that are not in Anki yet: `~/.anki-mcp/drafts`. A draft is deleted when all its
   cards are added, or after 14 days.
-- **Undo journal**: `~/.anki-mcp/journal.jsonl`. For every change it keeps the note ids and the fields
-  before and after, and for deleted notes their content, so the change can be undone.
+- **Undo journal**: `~/.anki-mcp/journal.jsonl`. For every change it keeps the note ids, the fields before
+  and after, and the content of added and deleted notes, so the change can be undone. It stays until you
+  delete it.
 - **Card number counters**, only if you use card numbers: `~/.anki-mcp/numbering.json`, deck ids and
   the highest number of each.
-- **Pictures** for cards: `~/Pictures/Anki MCP`. Anki gets a copy when a card that uses one is added.
-  Pictures that show where the masks of an image occlusion card sit are in its `previews` subfolder and
-  are deleted after 14 days.
+- **Pictures** for cards: `~/Pictures/Anki MCP`, on Linux in the pictures folder of your system. Anki gets
+  a copy when a card that uses one is added. Pictures that show where the masks of an image occlusion card
+  sit are in its `previews` subfolder and are deleted after 14 days. The hidden `.labels` subfolder keeps the
+  words on a figure or graph and where they stand, until the picture is deleted.
 - **Exports**: a Markdown file, only when you ask for one and only at the path you name.
 - **Dependencies**: a Python environment in the plugin's data folder, made by uv or, if uv is not
-  installed, with the Python that comes with Anki.
+  installed, with the Python that comes with Anki. An update that needs other versions makes a new one, and
+  the old one is deleted a month later.
 
-Next to drafts and counters there are empty `.lock` files. They keep two Claude sessions from writing
-the same file at once.
+Next to drafts, counters and the Python environment there are empty `.lock` files. They keep two Claude
+sessions from writing the same file at once.
 
-To remove everything, uninstall the plugin and delete `~/.anki-mcp` and `~/Pictures/Anki MCP`. The
-cards it added carry the tag `mcp::created` in Anki.
+To remove everything: if you use them, first let Claude take off the card numbers and undo the formula
+styling, because that needs the plugin. Then uninstall it and delete `~/.anki-mcp` and
+`~/Pictures/Anki MCP`. The cards it added stay in Anki with the tag `mcp::created`, and their pictures in
+Anki's media folder.
 
 ## Network
 
 The plugin connects to the internet only in these cases:
 
-- **First start**: uv or pip downloads the plugin's dependencies from the Python Package Index
-  (pypi.org). The same happens once for matplotlib if Claude draws a plot and it is not installed.
+- **First start**, and after an update that needs other versions: uv or pip downloads the plugin's
+  dependencies from the Python Package Index (pypi.org). If there is no suitable Python, uv downloads that
+  too, from its makers (astral.sh or GitHub). The same happens once for matplotlib if Claude draws a plot
+  and it is not installed.
 - **YouTube**: when you ask for a video, `youtube_transcript` sends the video's id to YouTube to get
   its transcript.
 - **Image URLs**: when you give an image by its web address, `stage_image` downloads it from there.
-- **AnkiWeb**: when you ask for it, `sync` makes Anki sync with AnkiWeb under your own Anki account.
+- **AnkiWeb**: when you ask for it or agree to it, `sync` makes Anki sync with AnkiWeb under your own Anki
+  account.
 
 ## Claude
 
