@@ -17,7 +17,7 @@
   <img src="docs/cards.png" alt="Twelve cards as a phone shows them: left-aligned text, the short answer bold and blue, an explanation below it, formulas, code and drawings" width="820">
 </p>
 
-Most AI agents hand you an `.apkg` or a `.csv` to import. Anki MCP works on the collection itself. Give it
+Most AI agents hand you an `.apkg` or a `.csv` and stop there. Anki MCP works on the collection itself. Give it
 whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards are checked against a
 set of card rules, look the same on every card and land in the deck you name, even with pictures where it
 makes sense! Change them later and the review history stays.
