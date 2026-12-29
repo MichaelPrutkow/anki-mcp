@@ -14,17 +14,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/cards.png" alt="Twelve cards as a phone shows them: left-aligned text, the short answer bold and blue, an explanation below it, formulas, code and drawings" width="820">
+  <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
 </p>
 
 Most AI agents hand you an `.apkg` or a `.csv` and stop there. Anki MCP works on the collection itself. Give it
 whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards are checked against a
 set of card rules, look the same on every card and land in the deck you name, even with pictures where it
 makes sense! Change them later and the review history stays.
-
-<p align="center">
-  <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
-</p>
 
 > Unofficial. Not affiliated with Ankitects.
 
@@ -189,6 +185,9 @@ dependencies and, on request, for YouTube, image URLs and AnkiWeb sync. Details 
 
 The example cards of the `create-cards` skill, one of every kind, as the preview draws them.
 
+<p align="center">
+  <img src="docs/cards.png" alt="Twelve cards as a phone shows them: left-aligned text, the short answer bold and blue, an explanation below it, formulas, code and drawings" width="820">
+</p>
 <p align="center">
   <img src="docs/cards-dark.png" alt="Nine example cards in dark mode" width="820">
 </p>
