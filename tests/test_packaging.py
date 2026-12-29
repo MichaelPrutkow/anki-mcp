@@ -60,6 +60,17 @@ def test_the_evals_mock_the_tools_the_server_has() -> None:
     assert listed.read_text(encoding="utf-8") == live, f"The tools changed. Run: {update}"
 
 
+def test_the_drawing_helpers_of_the_visuals_skill_are_python_in_the_colours_of_its_table() -> None:
+    # The directory takes no scripts, so figstyle.py is a block of text that Claude saves as a file.
+    skill = ROOT / "skills" / "visuals"
+    blocks = re.findall(r"```python\n(.*?)```", (skill / "figstyle.md").read_text(encoding="utf-8"), re.DOTALL)
+    assert len(blocks) == 2
+    for block in blocks:
+        compile(block, "figstyle.md", "exec")
+    colours = re.findall(r"`(#[0-9a-f]{6})`", (skill / "SKILL.md").read_text(encoding="utf-8"))
+    assert len(colours) == 7 and all(f'"{colour}"' in blocks[0] for colour in colours)
+
+
 def test_versions_agree() -> None:
     manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
     pyproject = (ROOT / "pyproject.toml").read_text()

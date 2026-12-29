@@ -370,7 +370,10 @@ async def sheets(
         )
         return out
     if not web:
-        out.note = "No Anki was found on this computer, so formulas show as they were typed."
+        out.note = (
+            "No Anki was found on this computer, so formulas show as they were typed. Step 9 of the check-setup skill "
+            "says how to get them drawn without Anki."
+        )
     for number, (css, shown) in enumerate(parts[:most], start=1):
         picture = folder / f"{name}-{number}.png"
         columns = min(COLUMNS, len(shown))

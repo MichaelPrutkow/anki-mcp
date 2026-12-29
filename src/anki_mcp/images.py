@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import struct
 import subprocess
 import sys
@@ -414,19 +415,38 @@ def _box(region: list[float] | None) -> pdf.Box | None:
 
 
 def _saved(a: App, image: StagedImage, tag: str) -> str:
-    text = f"Saved {image.name} ({image.width}x{image.height} px) in {a.images.folder}. Put {tag} into a card field."
+    text = (
+        f"Saved {image.name} ({image.width}x{image.height} px) in {a.images.folder}. Write ![]({image.name}) into "
+        f"the text of a card, or {tag} into a field that is HTML."
+    )
     if image.labels:
         text += f" It has {len(image.labels)} text labels, so draft_add_occlusion can place masks by label."
     return text
 
 
+PHONE = (340, 320)  # px: the room a picture gets on a phone, where a card is about 340 px wide
+SMALL_TEXT = 12  # px: below this, text on a phone is hard to read
+
+
+def small_text(size: float, image: Image.Image, advice: str) -> list[str]:
+    """What to tell Claude if text of this size, in pixels of the picture, gets too small on a phone."""
+    shown = size * min(PHONE[0] / image.width, PHONE[1] / image.height, 1)
+    if not size or shown >= SMALL_TEXT:
+        return []
+    return [f"On a phone its text is only about {shown:.0f} px tall, which is hard to read: {advice}"]
+
+
 # --- Graphviz ------------------------------------------------------------------------
 
 GRAPH_PAD = 0.06  # inches; without it, node outlines at the edge get cut off
+GRAPH_DPI = 200
+GRAPH_WIDTH = 1000  # px: a narrower drawing is padded to it, so that text is as large on one card as on the next
+# The look that all drawings of a deck share: dark lines of one width, 15 pt text, a white ground. On a phone the
+# 1000 px become about 340, and 15 pt at 200 dpi about 14 px.
 GRAPH_STYLE = (
-    'graph [dpi=200, bgcolor="white", fontname="Helvetica"];'
-    ' node [fontname="Helvetica", fontsize=16, penwidth=1.6];'
-    ' edge [fontname="Helvetica", fontsize=14, penwidth=1.6, arrowsize=0.8];'
+    f'graph [dpi={GRAPH_DPI}, bgcolor="white", fontname="Helvetica", fontsize=15, fontcolor="#1c1c1e"];'
+    ' node [fontname="Helvetica", fontsize=15, penwidth=2.2, color="#1c1c1e", fontcolor="#1c1c1e"];'
+    ' edge [fontname="Helvetica", fontsize=13, penwidth=2.2, arrowsize=0.9, color="#1c1c1e", fontcolor="#1c1c1e"];'
 )
 # What decides where the nodes are in the picture. Unlike the style, the source cannot change it: options of the
 # command overrule what a graph says about itself.
@@ -445,8 +465,9 @@ def dot_command() -> str | None:
     return shutil.which("dot") or shutil.which("dot", path=os.pathsep.join(["/opt/homebrew/bin", "/usr/local/bin"]))
 
 
-def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
-    """Render DOT in the plugin's style. Returns the image and the node boxes as fractions of the image."""
+def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]], float]:
+    """Render DOT in the plugin's style. Returns the image, the node boxes as fractions of the image, and the
+    height of its smallest text in pixels."""
     start = _GRAPH_START.match(source)
     if not start:
         raise ToolError("Not a DOT graph: '{' is missing.")
@@ -474,7 +495,19 @@ def render_dot(source: str) -> tuple[Image.Image, list[dict[str, Any]]]:
             raise ToolError("Graphviz error: " + errors)
         with Image.open(png) as img:
             image = flatten(img)  # the source may ask for a transparent background
-        return image, _node_boxes(json.loads(layout.read_text(encoding="utf-8", errors="replace")))
+        graph = json.loads(layout.read_text(encoding="utf-8", errors="replace"))
+    boxes = _node_boxes(graph)
+    written = [part for part in graph.get("objects", []) + graph.get("edges", []) if part.get("label")]
+    smallest = min((float(part.get("fontsize") or 14) for part in written), default=0) * GRAPH_DPI / 72
+    if image.width >= GRAPH_WIDTH:
+        return image, boxes, smallest
+    wide = Image.new("RGB", (GRAPH_WIDTH, image.height), "white")
+    left = (GRAPH_WIDTH - image.width) // 2
+    wide.paste(image, (left, 0))
+    for box in boxes:
+        box["left"] = (box["left"] * image.width + left) / GRAPH_WIDTH
+        box["width"] *= image.width / GRAPH_WIDTH
+    return wide, boxes, smallest
 
 
 def _node_boxes(graph: dict[str, Any]) -> list[dict[str, Any]]:
@@ -523,7 +556,7 @@ async def stage_image(
         ),
     ] = None,
 ) -> list[Any]:
-    """Save an image file, a PDF figure or part of a PDF page for a card and return its <img> tag.
+    """Save an image file, a PDF figure or part of a PDF page for a card and return what to write into the card.
 
     The image goes into the user's images folder; Anki gets a copy with draft_commit. Look at the returned thumbnail.
     """
@@ -536,7 +569,10 @@ async def stage_image(
     else:
         picture = await asyncio.to_thread(_from_image, await _read(source), source, box)
     staged = a.images.save(picture.image, name, picture.labels, picture.photo, picture.animation)
-    return [" ".join([_saved(a, staged, staged.tag()), *picture.notes]), thumbnail(picture.image)]
+    heights = [label["height"] * picture.image.height for label in picture.labels]
+    advice = "cut out a smaller part, or draw it new with only what the card needs."
+    small = small_text(statistics.median(heights) if heights else 0, picture.image, advice)
+    return [" ".join([_saved(a, staged, staged.tag()), *picture.notes, *small]), thumbnail(picture.image)]
 
 
 def _named(pages: list[int]) -> str:
@@ -592,12 +628,16 @@ async def render_graph(
     dot: Annotated[str, Field(description="Graphviz DOT source, e.g. 'digraph { A -> B }'")],
     name: Annotated[str, Field(description="Short file name, e.g. 'dfs-tree'")],
 ) -> list[Any]:
-    """Draw a graph, tree or automaton with Graphviz and return its <img> tag for a card field.
+    """Draw a graph, tree or automaton with Graphviz, in the one look that all drawings of a deck share: dark
+    lines, text that can be read on a phone, a white ground, 1000 px wide. Returns what to write into a card.
 
-    The image goes into the user's images folder. Node labels can be hidden later with draft_add_occlusion.
+    The image goes into the user's images folder. Colours and shapes set in the DOT source stay. Node labels can be
+    hidden later with draft_add_occlusion.
     """
     a = app(ctx)
-    image, labels = await asyncio.to_thread(render_dot, dot)
+    image, labels, smallest = await asyncio.to_thread(render_dot, dot)
     staged = a.images.save(image, name, labels)
+    advice = "put fewer nodes side by side (rankdir), shorten the labels, or split the drawing."
     # Rendered at 200 dpi: shown at half its pixel width it stays sharp and card-sized.
-    return [_saved(a, staged, staged.tag(staged.width // 2)), thumbnail(image)]
+    said = [_saved(a, staged, staged.tag(staged.width // 2)), *small_text(smallest, image, advice)]
+    return [" ".join(said), thumbnail(image)]

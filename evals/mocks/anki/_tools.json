@@ -3,7 +3,7 @@
   {
    "name": "stage_image",
    "title": "Save an image for a card",
-   "description": "Save an image file, a PDF figure or part of a PDF page for a card and return its <img> tag.\n\nThe image goes into the user's images folder; Anki gets a copy with draft_commit. Look at the returned thumbnail.",
+   "description": "Save an image file, a PDF figure or part of a PDF page for a card and return what to write into the card.\n\nThe image goes into the user's images folder; Anki gets a copy with draft_commit. Look at the returned thumbnail.",
    "inputSchema": {
     "properties": {
      "source": {
@@ -106,7 +106,7 @@
   {
    "name": "render_graph",
    "title": "Draw a graph",
-   "description": "Draw a graph, tree or automaton with Graphviz and return its <img> tag for a card field.\n\nThe image goes into the user's images folder. Node labels can be hidden later with draft_add_occlusion.",
+   "description": "Draw a graph, tree or automaton with Graphviz, in the one look that all drawings of a deck share: dark\nlines, text that can be read on a phone, a white ground, 1000 px wide. Returns what to write into a card.\n\nThe image goes into the user's images folder. Colours and shapes set in the DOT source stay. Node labels can be\nhidden later with draft_add_occlusion.",
    "inputSchema": {
     "properties": {
      "dot": {
@@ -300,16 +300,36 @@
   {
    "name": "organize_notes",
    "title": "Tag, move or suspend notes",
-   "description": "Tag notes, move them to another deck, or suspend their cards so they are not asked for now.\n\nFields and review history stay as they are; a note moved into another deck with card numbers gets the next number\nthere. Notes not created by this plugin need force=true: only for a change the user asked for. Returns a batch id\nfor undo.",
+   "description": "Tag notes, move them to another deck, or suspend their cards so they are not asked for now. The notes are\nnamed by their ids or by an Anki search, such as all with the tag prio-C in a deck.\n\nFields and review history stay as they are; a note moved into another deck with card numbers gets the next number\nthere. Notes not created by this plugin need force=true: only for a change the user asked for. Returns a batch id\nfor undo.",
    "inputSchema": {
     "properties": {
      "note_ids": {
-      "items": {
-       "type": "integer"
-      },
-      "maxItems": 500,
-      "minItems": 1,
-      "type": "array"
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "maxItems": 500,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "In place of note_ids: an Anki search, e.g. '\"deck:Biology\" tag:prio-C'. Up to 500 notes"
      },
      "add_tags": {
       "anyOf": [
@@ -371,9 +391,6 @@
       "type": "boolean"
      }
     },
-    "required": [
-     "note_ids"
-    ],
     "type": "object"
    },
    "annotations": {
@@ -1191,7 +1208,7 @@
   {
    "name": "undo",
    "title": "Undo a batch",
-   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history. Call it without a batch id to find the id of an earlier change.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
+   "description": "Revert a draft_commit, deck_apply, update_notes, organize_notes, delete_notes, number_cards, card_design or\nmath_css by its batch id: added notes are deleted, changed fields, tags, decks and styling restored, deleted\nnotes added back without their review history. Call it without a batch id to find the id of an earlier change.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
    "inputSchema": {
     "properties": {
      "batch_id": {
@@ -1261,6 +1278,11 @@
      "night": {
       "default": false,
       "description": "The pictures in dark mode",
+      "type": "boolean"
+     },
+     "fronts": {
+      "default": false,
+      "description": "Return only the questions, in mixed order and without the answers, for answering them blind",
       "type": "boolean"
      }
     },

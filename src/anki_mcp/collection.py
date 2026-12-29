@@ -696,7 +696,11 @@ async def numbers_apart(a: App, decks: Iterable[str], search: str) -> str:
 @tool("Tag, move or suspend notes", ORGANIZES)
 async def organize_notes(
     ctx: Ctx,
-    note_ids: Annotated[list[int], Field(min_length=1, max_length=500)],
+    note_ids: Annotated[list[int] | None, Field(min_length=1, max_length=500)] = None,
+    query: Annotated[
+        str | None,
+        Field(description="In place of note_ids: an Anki search, e.g. '\"deck:Biology\" tag:prio-C'. Up to 500 notes"),
+    ] = None,
     add_tags: Annotated[
         list[str] | None, Field(description="Tags to add, one per item, e.g. ['exam::2026', 'hard']")
     ] = None,
@@ -711,7 +715,8 @@ async def organize_notes(
         bool, Field(description="Needed for notes the user wrote: only for a change the user asked for")
     ] = False,
 ) -> str:
-    """Tag notes, move them to another deck, or suspend their cards so they are not asked for now.
+    """Tag notes, move them to another deck, or suspend their cards so they are not asked for now. The notes are
+    named by their ids or by an Anki search, such as all with the tag prio-C in a deck.
 
     Fields and review history stay as they are; a note moved into another deck with card numbers gets the next number
     there. Notes not created by this plugin need force=true: only for a change the user asked for. Returns a batch id
@@ -724,7 +729,14 @@ async def organize_notes(
     own = [tag for tag in adding + removing if tag == CREATED_TAG or tag.startswith(BATCH_PREFIX)]
     if own:
         raise ToolError(f"{', '.join(own)}: these tags are how the plugin knows its notes. They stay as they are.")
-    note_ids = list(dict.fromkeys(note_ids))
+    if bool(note_ids) == bool(query):
+        raise ToolError("Pass either note_ids or query.")
+    if query:
+        note_ids = sorted(await a.anki.invoke("findNotes", query=query))
+        if not note_ids or len(note_ids) > 500:
+            found = "no notes" if not note_ids else f"{len(note_ids)} notes, and one call takes 500"
+            raise ToolError(f"Nothing was changed: '{query}' finds {found}.")
+    note_ids = list(dict.fromkeys(note_ids or []))
     infos = await a.anki.invoke("notesInfo", notes=note_ids)
     missing = [nid for nid, info in zip(note_ids, infos, strict=True) if not info]
     foreign = [info["noteId"] for info in infos if info and CREATED_TAG not in info["tags"]]

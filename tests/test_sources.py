@@ -409,7 +409,7 @@ def test_a_graph_node_is_found_by_its_whole_text() -> None:
 @pytest.mark.parametrize("setting", ["pad=1", "graph [margin=1]", "rotate=90", "landscape=true", 'viewport="60,60,1"'])
 def test_the_boxes_of_the_nodes_fit_whatever_the_graph_sets(setting: str) -> None:
     red = 'a [label="", shape=box, style=filled, color=red, fillcolor=red]'
-    image, labels = images.render_dot(f"digraph {{ {setting}; {red}; a -> b -> c }}")
+    image, labels, _ = images.render_dot(f"digraph {{ {setting}; {red}; a -> b -> c }}")
     [a] = [label for label in labels if label["name"] == "a"]
     box = a["left"], a["top"], a["left"] + a["width"], a["top"] + a["height"]
     assert place_of(image, RED) == pytest.approx(box, abs=0.02)
@@ -417,17 +417,19 @@ def test_the_boxes_of_the_nodes_fit_whatever_the_graph_sets(setting: str) -> Non
 
 @needs_graphviz
 def test_a_brace_before_the_graph_opens_does_not_take_its_style() -> None:
-    plain, labels = images.render_dot("digraph { a -> b }")
+    plain, labels, _ = images.render_dot("digraph { a -> b }")
     for head in ("// {\ndigraph", '/* { " */ digraph', "# {\ndigraph", 'digraph "a{b \\" {"'):
-        image, same = images.render_dot(head + " { a -> b }")
+        image, same, _ = images.render_dot(head + " { a -> b }")
         assert image.tobytes() == plain.tobytes() and same == labels, head
 
 
 @needs_graphviz
 def test_a_transparent_background_becomes_white() -> None:
-    plain, _ = images.render_dot("digraph { a -> b }")
+    plain, *_ = images.render_dot("digraph { a -> b }")
     for asked in ("bgcolor=transparent", 'graph [bgcolor="transparent"]'):
-        assert images.render_dot(f"digraph {{ {asked}; a -> b }}")[0].tobytes() == plain.tobytes()
+        image, *_ = images.render_dot(f"digraph {{ {asked}; a -> b }}")
+        # Grey lines that are laid over white afterwards come out a shade off at their soft edges, and no more.
+        assert max(most for _, most in ImageChops.difference(image, plain).getextrema()) <= 2
 
 
 # --- Pictures ------------------------------------------------------------------------

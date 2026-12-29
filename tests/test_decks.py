@@ -223,6 +223,24 @@ async def test_changed_names_the_cards_worth_a_look(
     assert "is blocked until" in camera[-1] and "page table" not in camera[-1]
 
 
+async def test_only_the_questions_for_a_blind_test(client: Client, folder: Path) -> None:
+    rewrite(folder, "A {{c1::mutex}} lets", "A {{c1::mutex::kind of lock}} lets")
+    text = await call(client, "deck_check", path=str(folder), deck=DECK, fronts=True)
+    assert text.startswith("5 questions of 'Uni::OS' in mixed order, without the answers.")
+    asked = text.split("\n\n")[1:]
+    assert sorted(block.split("\n")[0] for block in asked) == [
+        "01-01",
+        "01-02",
+        "01-03, gap 1",
+        "01-03, gap 2",
+        "02-01",
+    ]
+    assert "01-03, gap 1\nA [kind of lock] lets only one thread into the critical section." in asked
+    assert "01-03, gap 2\nA mutex lets only [...] into the critical section." in asked
+    assert "Both read 0" not in text and "4096" not in text
+    assert text == await call(client, "deck_check", path=str(folder), deck=DECK, fronts=True)  # the same order again
+
+
 # --- new cards -------------------------------------------------------------------------------------------------------
 
 
@@ -432,6 +450,19 @@ async def test_without_the_state_file_cards_are_found_by_their_numbers(
     assert "1 changed on both sides" in text and "01-02 Back (nothing says which of the two is newer)" in text
     assert "updated 1 note" in await apply(client, folder, deck=DECK, use_file=["01-02"])
     assert len(anki.notes) == 4 and state(folder)["cards"]["01-01"]["nid"] == note(anki, "01-01")["noteId"]
+
+
+async def test_the_cards_of_a_priority_are_suspended_in_one_call(client: Client, anki: FakeAnki, folder: Path) -> None:
+    rewrite(folder, "tags: paging trap", "tags: paging prio-C", "02-memory.md")
+    rewrite(folder, "id: 01-02", "id: 01-02 | tags: prio-C")
+    await call(client, "deck_apply", path=str(folder), deck=DECK, confirm=False)
+    text = await call(client, "organize_notes", query=f'"deck:{DECK}" tag:prio-C', suspend=True)
+    assert text.startswith("2 notes: suspended 2 cards.")
+    assert [n["fields"]["ID"]["value"] for n in anki.notes.values() if n.get("suspended")] == ["01-02", "02-01"]
+    await call(client, "undo", batch_id=batch_id(text))
+    assert not any(n.get("suspended") for n in anki.notes.values())
+    assert "finds no notes" in await fails(client, "organize_notes", query="tag:prio-X", suspend=True)
+    assert "either note_ids or query" in await fails(client, "organize_notes", suspend=True)
 
 
 # --- tags ------------------------------------------------------------------------------------------------------------

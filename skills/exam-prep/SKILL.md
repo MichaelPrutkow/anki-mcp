@@ -1,26 +1,69 @@
 ---
 name: exam-prep
-description: Turns a whole course (lecture PDFs, exercise sheets, past exams, transcripts) into a prioritised Anki deck in stages - a blueprint the user approves, card writing, pictures and approval in the chat. Runs only when the user starts it with /anki:exam-prep; for cards from one source or a few topics, use create-cards.
+description: Turns a whole course (lecture PDFs, exercise sheets, past exams, transcripts) into an Anki deck that is planned backward from the exam, written chapter by chapter into card files, checked in separate passes and handed over with a plan of new cards per day up to the exam date. Runs only when the user starts it with /anki:exam-prep; for cards from one source or a few topics, use create-cards.
 disable-model-invocation: true
 ---
 
 # Exam preparation
 
-This is the most expensive way to make cards, and it runs on the user's usage limits. Spend effort where the exam puts its points, and start agents only for courses too big to handle yourself.
+The aim is a deck with which the learner can answer every task of the past exams, and tasks nobody has seen yet, without carrying one card too many. This takes hours and uses a good part of the user's limits, so agree on the size before you start and spend the effort where the exam puts its points.
 
-Work in a run folder `anki-run/<date>/` in the current project. Every step reads and writes files there; keep only short summaries in the conversation.
+Read the `create-cards` skill and its `big-decks.md` first (`${CLAUDE_PLUGIN_ROOT}/skills/create-cards/`). Work in a folder in the user's project, by default `anki/<course>/`: `plan/` for what you find out, `cards/` and `img/` for the deck, `decisions.md` for the choices.
 
-If `overview` and the other anki tools are not among your tools, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
+If the anki tools are missing, see "Without Anki" in `create-cards`. Everything here works without Anki except the comparison with existing cards.
 
-1. **Intake.** Ask once for whatever is missing: target deck, the sources, exam date, a rough card budget, language.
-2. **Plan the cost.** Count the sources and their pages, then pick a mode:
-   - **Small course** (up to about 5 sources or 150 pages): no agents. Do every step yourself, one source or one topic at a time.
-   - **Large course:** agents, never more than these: 3 `anki:source-analyst`, 3 `anki:card-writer`, 1 `anki:visual-designer`, 1 `anki:card-auditor`.
+## 1. Ask once
 
-   Tell the user in one sentence which mode you chose and how many agents it starts, and go on only once they agree. If they want it cheaper, cut the sources down to the past exams and the lectures those exams cover.
-3. **Sources.** Read the past exams first: they set the priorities. Write one inventory per source, `inventory/<source-name>.md`, in the format of `${CLAUDE_PLUGIN_ROOT}/agents/source-analyst.md`. In a large course, split the sources into at most three groups of similar size and start one `anki:source-analyst` per group, never one per source.
-4. **Blueprint.** Merge the inventories into `blueprint.md`, one row per topic: `topic | priority (from past exams) | card types | picture needed | est. cards | already in deck`. Mark `picture needed` for every topic the exams or lectures show as a drawing. Check existing cards with `search_notes`. Show the blueprint as a short table and **wait for the user's approval**: this is the cheapest moment to change direction.
-5. **Cards.** Follow the `create-cards` rules, one draft per topic cluster, titled with its topics. In a large course, give the clusters to at most three `anki:card-writer` agents, each with the deck, the note type, its blueprint rows and the inventory files; each reports its draft ids. Picture needs go into the folder `visual-requests/`, one file per draft, `<draft id>.md`, so that writers working at the same time do not overwrite each other's lines: `#<card number> | what to draw | source page or figure id`.
-6. **Pictures.** Make every picture listed in `visual-requests/` and for every `picture needed` row, following the `visuals` skill: yourself, or in a large course with one `anki:visual-designer`.
-7. **Audit.** In a large course, start one `anki:card-auditor` with the draft ids; it writes `audit.md`. Otherwise go through the `create-cards` checklist yourself. Fix the real problems with `draft_edit` and ignore false alarms.
-8. **Approval.** Go through the drafts with the user one at a time: show the cards with `draft_show`, word for word, apply changes with `draft_edit`, and add the approved cards with `draft_commit`. If the user said to add the cards without seeing them, commit every draft right away with `confirm=false` and report the batch ids instead. If the user studies on a phone, finish with `sync`.
+Ask in one message for whatever you cannot find yourself: the sources, the exam date and format (minutes, paper or oral, allowed aids), the grade they want, the deck, the language, topics they already struggle with, and whether a past exam should stay unseen as a mock. If so, no card may use its stories or numbers, and you say nothing about its content.
+
+Then say how large this will get: how many pages and exams there are, roughly how many cards you expect, whether you will use agents and how many. Go on once they agree.
+
+- **Up to about 150 pages:** do it all yourself, one topic at a time.
+- **More:** agents save time only where the work splits cleanly. At most three `anki:source-analyst`, three `anki:card-writer`, one `anki:visual-designer`, and `anki:card-reviewer` for one pass at a time. Those who write do not check their own cards.
+
+## 2. Read backward
+
+1. **Past exams and their solutions.** For every task: topic, points, what is asked, which words or steps earn the points, the usual mistake. Compute and run what you can: sample solutions contain errors, note each one.
+2. **Exercises,** the current ones first. What is new compared with last year is suspicious: it can come up although no past exam has it.
+3. **The user's own mistakes,** from their solutions, notes or chats, and from `stats` for the existing deck.
+4. **Lectures,** for what the exams take for granted and for topics the exams have not reached yet.
+
+Write one file per topic, `plan/NN-topic.md`, with three lists: what has to be known, how it gets asked, what goes wrong. In a large course the analysts do this, at most three groups of sources.
+
+## 3. Agree on the plan
+
+Write `plan/overview.md`, one row per topic: share of the exam points, planned number of cards, share with priority A, B and C, pictures needed, what you leave out on purpose. The share of cards roughly follows the share of points. Where it does not, say why, for example because a topic is trained on paper.
+
+Show the table and wait for the user's approval. This is the cheapest moment to change direction.
+
+## 4. Finish two chapters first
+
+Write two or three chapters that differ in kind, for example one with formulas, one with code or pictures, one with terms. Take them through all checks and the preview, and show the pictures to the user. What you both decide here about length, tone and pictures goes into `decisions.md` and holds for the rest.
+
+## 5. Write the rest
+
+One chapter after the other in the same style. Writers get the finished chapters to read, the plan of their topic, the words the course uses for its things, and the boundaries to neighbouring topics, so that no two of them write the same card. Each writer gets a file and a range of numbers of its own.
+
+Within a chapter: idea, formula, trap. No term appears before the card that introduces it, and still no card depends on another. Add a few cards that show one pattern in two places of the course, because exams like to ask across chapters.
+
+Pictures as in the `visuals` skill, all in one style.
+
+## 6. Check in separate passes
+
+Run the passes in `passes.md`, each for itself: blind, facts, coverage, knife, order, look. Whoever looks for everything at once overlooks most of it. Correct after every pass.
+
+Expect a lot in the first round: a first draft is too large and has more mistakes than it seems. Then run a second round over all cards, and from then on only over new and changed ones, until a round finds nothing serious. At the end, read the whole deck once yourself from start to finish.
+
+## 7. Into Anki
+
+Follow "From the files into Anki" in `big-decks.md`: preview, numbers, approval, backup, `deck_apply`, comparison. If the user said to add everything without seeing it, skip the approval but not the checks. If older cards on the course exist, say which ones the new deck replaces, and ask whether to suspend or delete them. Never do that on your own.
+
+## 8. Hand over
+
+Report briefly:
+
+- how many cards there are per priority, and what the deck deliberately leaves out,
+- how many new cards a day are needed until the exam, with a week to spare, and that this number goes into the options of the deck in Anki under "New cards/day". The plugin leaves deck options alone. If time is short, offer to suspend the `prio-C` cards, which `organize_notes` does in one call with `query`,
+- which kinds of tasks have to be practised on paper, since cards train recall and not carrying out,
+- the errors you found in the course material,
+- where the files are, and that changes go there.

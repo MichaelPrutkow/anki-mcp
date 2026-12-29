@@ -206,7 +206,8 @@ async def test_images_are_named_shown_and_copied_on_commit(client: Client, anki:
     picture.save(tmp_path / "slide.png")
 
     text = await call(client, "stage_image", source=str(tmp_path / "slide.png"), name="Mitralklappe Übersicht")
-    assert 'Put <img src="mitralklappe-ubersicht.png"> into a card field' in text
+    assert "Write ![](mitralklappe-ubersicht.png) into the text of a card" in text
+    assert 'or <img src="mitralklappe-ubersicht.png"> into a field that is HTML.' in text
     assert (tmp_path / IMAGES / "mitralklappe-ubersicht.png").exists()
 
     card = {"fields": {"Front": "Was zeigt das Bild?", "Back": 'Das Herz<br><img src="mitralklappe-ubersicht.png">'}}
@@ -257,6 +258,18 @@ async def test_graph_nodes_are_found_by_what_they_say(client: Client) -> None:
     assert "masks[1]: label 'Linker Vorhof' has a mask at each of its places already" in text
     text = await fails(client, "draft_add_occlusion", image="herz.png", masks=[{"label": "Aorta"}], deck="Math")
     assert "label 'Aorta' not found. Labels on the image: Euler's H 2 O & Eis, Linker Vorhof, Vena cava, " in text
+
+
+@needs_graphviz
+async def test_every_graph_is_as_wide_as_the_next_and_small_text_is_named(client: Client, tmp_path: Path) -> None:
+    text = await call(client, "render_graph", dot="digraph { a -> b }", name="small")
+    assert "Saved small.png (1000x" in text and "On a phone" not in text
+    assert "Write ![](small.png) into the text of a card" in text and 'width="500"' in text
+    row = "; ".join(f'n{i} [label="a long label {i}"]' for i in range(12))
+    text = await call(client, "render_graph", dot=f"digraph {{ {row} }}", name="wide")
+    assert "On a phone its text is only about" in text and "put fewer nodes side by side (rankdir)" in text
+    tiny = await call(client, "render_graph", dot="digraph { a [fontsize=8]; a -> b }", name="tiny")
+    assert "On a phone its text is only about 8 px tall" in tiny
 
 
 @needs_graphviz

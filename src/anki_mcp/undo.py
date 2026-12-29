@@ -673,9 +673,9 @@ async def undo(
         ),
     ] = False,
 ) -> str:
-    """Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch
-    id: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back
-    without their review history. Call it without a batch id to find the id of an earlier change.
+    """Revert a draft_commit, deck_apply, update_notes, organize_notes, delete_notes, number_cards, card_design or
+    math_css by its batch id: added notes are deleted, changed fields, tags, decks and styling restored, deleted
+    notes added back without their review history. Call it without a batch id to find the id of an earlier change.
 
     Notes the user studied or edited since are left alone and listed. With force=true the user confirms in a
     dialog where their client can show one.

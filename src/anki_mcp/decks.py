@@ -8,6 +8,7 @@ fields and tags through AnkiConnect, which leaves everything else about them alo
 import asyncio
 import base64
 import json
+import random
 import re
 import statistics
 import time
@@ -23,7 +24,7 @@ from pydantic import Field
 
 from anki_mcp import apkg, deckfiles, design, numbering, preview, rules
 from anki_mcp.anki import DESIGN_IDS, AnkiError, NoteType, canonical_deck, deck_query, search_term
-from anki_mcp.cardtext import KINDS, Card, faithful, to_text, words, write_card
+from anki_mcp.cardtext import KINDS, Card, cloze_spans, faithful, to_text, words, write_card
 from anki_mcp.collection import Planned, change_fields, home_decks, journaled, remove_notes, tag_calls
 from anki_mcp.deckfiles import BOTH, BY_HAND, CHANGED, GONE, NEW, SAME, FileCard, Known, Place, Row, State
 from anki_mcp.drafts import _bring_design
@@ -410,6 +411,36 @@ def _chosen(checked: Checked, wanted: list[str]) -> list[FileCard]:
     return [checked.cards[i] for i in sorted(picked)]
 
 
+def _gap_hidden(text: str, number: int) -> str:
+    """A cloze text as the card of one gap asks it: that gap as [...] or [its hint], the others filled in."""
+    out, at = "", 0
+    for start, end, n, hidden in cloze_spans(text):
+        answer, _, hint = hidden.partition("::")
+        out += text[at:start] + (f"[{hint or '...'}]" if n == number else answer)
+        at = end
+    return out + text[at:]
+
+
+def _fronts(checked: Checked) -> str:
+    """Only the questions, in an order that mixes the chapters and is the same on every call."""
+    asked: list[str] = []
+    for card in checked.cards:
+        fields = card.card.fields
+        first = fields.get(card.nt.fields[0], "")
+        above = f"({fields['Context']})\n" if fields.get("Context") and card.nt.designed else ""
+        if card.nt.kind != "cloze":
+            asked.append(f"{_label(card)}\n{above}{first}")
+            continue
+        for number in sorted({n for _, _, n, _ in cloze_spans(first)}):
+            asked.append(f"{_label(card)}, gap {number}\n{above}{_gap_hidden(first, number)}")
+    random.Random(len(asked)).shuffle(asked)
+    head = (
+        f"{count(len(asked), 'question')} of '{checked.deck}' in mixed order, without the answers. Write down your "
+        "answer to each one before you read any card file."
+    )
+    return "\n\n".join([head, *asked])
+
+
 @tool("Check a deck kept in card files", DRAFT)
 async def deck_check(
     ctx: Ctx,
@@ -423,6 +454,12 @@ async def deck_check(
         ),
     ] = None,
     night: Annotated[bool, Field(description="The pictures in dark mode")] = False,
+    fronts: Annotated[
+        bool,
+        Field(
+            description="Return only the questions, in mixed order and without the answers, for answering them blind"
+        ),
+    ] = False,
 ) -> list[str | McpImage]:
     """Read a deck that is kept in card files, check every card against the card rules and the cards against each
     other, and compare them with Anki: which cards are new, changed in a file, changed by the user in Anki, deleted
@@ -437,6 +474,8 @@ async def deck_check(
     lines = _report(checked)
     if checked.errors:
         return ["\n".join(lines)]
+    if fronts:
+        return [_fronts(checked)]
     base = await _locator(a)
 
     def locate(name: str) -> Path | None:

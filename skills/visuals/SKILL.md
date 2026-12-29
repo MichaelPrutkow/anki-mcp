@@ -1,69 +1,60 @@
 ---
 name: visuals
-description: Adds pictures to Anki cards - graphs, trees and automata drawn with Graphviz, figures cut out of PDFs, matplotlib plots, and image occlusion cards that hide the labels of a diagram. Use when a card is about something drawn in the lecture or exam (graph algorithms, heaps, automata, plots, circuits, anatomy, any labelled diagram) even if the user did not ask for a picture, and whenever the user asks for images or image occlusion. Where the picture carries the card; a crop from the slides is often enough.
+description: Adds pictures to Anki cards - drawings made for a phone screen with Graphviz or matplotlib, figures taken from PDFs, and image occlusion cards that hide the labels of a diagram. Use when a card is about something spatial or something the exam shows as a drawing (graphs, trees, automata, curves, circuits, anatomy, processes, any labelled diagram), even if the user did not ask for a picture, and whenever the user asks for images or image occlusion.
 ---
 
 # Cards with pictures
 
-If the exam shows it as a picture, the card shows a picture. A DFS order asked on an edge list is a bad card; the same question on a drawn graph is a good one.
+A picture earns its place when the idea is in it: the learner has to read a curve, see which node moves, find the wrong arrow, compare before and after. If the exam shows it as a drawing, the card does too. A visiting order asked on a list of edges is a bad card, the same question on a drawn graph is a good one. Definitions and reasons stay text, and decoration only costs time at every repetition.
 
-## When a picture beats text
+In a lecture full of diagrams every fifth card may have a picture, in others two or three do. If you added pictures on your own, say so in one sentence when you show the cards.
 
-- Algorithms on structures: graph and tree traversals, shortest paths, heaps, AVL rotations, hash tables, sorting states.
-- Automata, state machines, recursion trees, circuits.
-- Function plots, the geometric meaning of a theorem, vectors and transformations.
-- Anatomy, pathways and any labelled diagram: use image occlusion.
-- A figure from the lecture or a past exam: cut it out instead of describing it.
+## Draw it or take it from the source
 
-Keep text cards for definitions, statements and reasons. A picture has to carry information, not decorate. You don't need to be asked: if a past exam or the lecture centres on a diagram, make the picture card yourself. Not every card needs one, a few per lecture is typical. These are guidelines, so use judgment.
+**Draw it new** for graphs, trees, curves, processes, schemas and everything else that is made of a few shapes. A drawing for the card shows only what the question needs, has text that can be read on a phone, looks like the other pictures of the deck, and can exist twice, as a front and a back.
 
-Check the source first: if the slides or exam already contain the diagram you need, a crop (`pdf_figures` + `stage_image`) is enough. Don't write a script to redraw what exists.
+**Take the original** with `pdf_figures` and `stage_image` when it is a photo, a scan or a complex illustration, or when the exam asks about exactly this figure. Crop tightly, without title, page number and logo.
 
-## How images work
+**Hide labels** with `draft_add_occlusion` when the names of the parts are what has to be learned, as in anatomy or on a map.
 
-Each image tool saves the image under the name you give it (a PNG; a photo stays a JPEG and a small animation the file it was) into the user's images folder (the result says where), shows you a thumbnail and returns the `<img>` tag for a card field. Anki gets a copy only when the card is committed. In the chat preview the user sees the file name and can open the file in that folder.
+## Rules for every picture
 
-Look at every thumbnail. Redo the image if something is cut off, too small to read on a phone, or gives the answer away.
+- It answers or asks one thing. Leave out what the question does not need.
+- A card is about 340 px wide on a phone. Few elements, thick lines, large text: 15 pt on a picture 5 inches wide. The image tools say so when text gets smaller than a phone shows well.
+- At most three colours, each with the same meaning in the whole deck: blue for what it is about, orange for what is new or asked, grey for what is empty or does not matter. Meaning never hangs on the colour alone.
+- Labels stand next to the thing. A legend makes the learner look back and forth.
+- The front gives nothing away, neither by a title, a highlighted path or a caption nor by the file name, which Anki shows in its editor. Name files neutrally: `tree-a.png`.
+- For a change, draw before and after with every unchanged part in the same place, the first on the front and the second on the back.
+- Compute every number and position that a picture shows. A drawn curve that is not the real one teaches the wrong thing.
+- Use the notation of the course and the exam, even if you know a nicer one.
 
-A new card gets the tag in its field right away, usually after a `<br>`. To a card that is already in a draft, add it at the end of the field with `draft_edit` and `replace=[{"find": "$", "regex": true, "replacement": "<br><img src=\"name.png\">", "cards": [3], "fields": ["Back"]}]`. Never send a field back as `draft_show` shows it: that text has lost its formatting. For a card that is already in Anki, follow "Changing cards" in the `improve-cards` skill.
+Look at every picture after making it, and once more on the card with `draft_preview`. Redo it if something overlaps, is cut off, is too small or tells the answer.
 
-If `overview` and the other anki tools are not among your tools, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
+| Colour | Line or text | Fill |
+|---|---|---|
+| dark, for everything else | `#1c1c1e` | white |
+| blue | `#1f6fd6` | `#d6e6fb` |
+| orange | `#e8710a` | `#fde3cc` |
+| grey | `#8a8f98` | `#eceef1` |
 
-The anki tools run on the user's computer and open files there by absolute path. A file attached to the chat, or a plot you made in a sandbox of your own, is not on that computer: save it there first if you can, otherwise ask the user where the file is.
+## Making it
 
-## Getting an image
+- **Graphs, trees, automata:** `render_graph` with DOT source. It brings the look: dark lines, 15 pt text, every picture 1000 px wide. Set only shapes and the colours from the table, for example `2 [style=filled, fillcolor="#fde3cc", color="#e8710a"]`. For a front and a back, call it twice with the same nodes and edges and with labels of the same length, so that both line up.
+- **Curves, bars, processes, everything else:** matplotlib with the helpers in `figstyle.md` in this folder. Save them once as `figstyle.py` next to your drawing scripts. `uv run --no-project --with matplotlib --with pillow python plot.py` works without an installation. Keep the script, so that a wrong number is a small change later. Then pass the PNG to `stage_image`.
+- **Figures from a PDF:** `pdf_figures` lists the figures on the given pages (`3`, `2-5,8`, or `10-` for the rest) with id, region and caption. `show_page=true` adds a picture of the page with a 10 % grid. Then `stage_image` takes the PDF with the figure id, or a page and a `region` [left, top, right, bottom] in fractions.
+- **Image files and links:** `stage_image` with the path, or with the link of the picture itself, not of the page it is on. `region` crops it. Convert an SVG file to PNG first.
 
-- **Graphs, trees, automata:** `render_graph` with DOT source and a name. For a front and a back version (for example the visit order only on the back), call it twice with the same nodes and edges and labels of the same length, so both drawings line up.
-- **Figures from a PDF:** `pdf_figures` lists the figures on the given pages (`3`, `2-5,8`, or `10-` for the rest) with id, region and caption. `show_page=true` adds a picture of the first of these pages with the figures boxed and a 10 % grid. Then call `stage_image` with the PDF and the figure id, or with `page` and a `region` [left, top, right, bottom] read off the grid as fractions. With `figure` and `region`, the region is a part of the figure.
-- **Image files and URLs:** `stage_image` with the path, or with the link of the picture itself, not of the page it is on. `region` crops it. An SVG file has to be converted to PNG first.
-- **Plots:** draw them with matplotlib in this style, save the PNG on the user's computer and pass its path to `stage_image`. If you need a Python with matplotlib, `uv run --no-project --with matplotlib python plot.py` gives you one.
-  ```python
-  import matplotlib.pyplot as plt
+The image tools save the picture into the user's images folder, show you a thumbnail and return what to write into the card: `![](tree-a.png)` in the text of a card. Anki gets a copy when the card is committed. A card in a draft gets the picture with `draft_edit`. A deck in card files finds a picture in the images folder or in `img/` next to `cards/`, and `deck_apply` brings it along. For a card that is already in Anki, follow "Changing cards" in the `improve-cards` skill.
 
-  plt.rcParams.update({
-      "font.size": 15, "lines.linewidth": 2.4, "axes.grid": True, "grid.alpha": 0.3,
-      "axes.spines.top": False, "axes.spines.right": False,
-      "axes.prop_cycle": plt.cycler(color=["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00"]),
-  })
-  fig, ax = plt.subplots(figsize=(6, 4))
-  ax.plot(...)
-  fig.savefig("tangent.png", dpi=200, bbox_inches="tight", facecolor="white")
-  ```
+The tools run on the user's computer and open files there. A file attached to the chat, or a plot from a sandbox of your own, has to be saved there first; if you cannot do that, ask the user where the file is. If the tools are missing, see "Without Anki" in the `create-cards` skill.
 
 ## Image occlusion
 
 `draft_add_occlusion` turns a saved image into an Image Occlusion note (Anki 23.10 or newer).
 
-- A mask is `{"label": "linke Kammer"}` with the whole text of a label on a PDF figure or a graph node, or `{"region": [left, top, right, bottom]}` in fractions of the image for anything else.
-- Every mask becomes its own card. Masks with the same `group` are asked together on one card.
-- A label that is on the image several times needs a mask for each place: name it again, with the same `group` if one card should ask for all of them. The result says which labels can still be read.
+- A mask is `{"label": "left ventricle"}` with the whole text of a label on a PDF figure or a graph node, or `{"region": [left, top, right, bottom]}` in fractions of the image for anything else.
+- Every mask becomes its own card. Masks with the same `group` are asked together.
+- A label that is on the image several times needs a mask for each place, with the same `group` if one card should ask for all of them. The result says which labels can still be read.
 - `hide_all=true` (the default) hides all masks and asks for one. Use `false` when the other labels are needed as hints.
-- Check the returned picture: every mask has to cover exactly its label. The user finds the same picture in the `previews` subfolder of the images folder, under the name the result gives.
+- Check the returned picture: every mask has to cover its label completely.
 - If there is no Image Occlusion note type, follow the `check-setup` skill.
-
-## Style
-
-- White background, black lines, at most three accent colours.
-- Readable on a phone: labels at least 14 pt at the saved size.
-- Nothing on the front may give the answer away: no visit order, no highlighted path, no solution in a caption.
-- One idea per picture. Crop away slide titles, page numbers and logos.
