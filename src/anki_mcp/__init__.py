@@ -1,5 +1,6 @@
 def main() -> None:
-    from anki_mcp import collection, drafts, images, stats, undo, youtube  # noqa: F401  importing registers the tools
+    # Importing registers the tools.
+    from anki_mcp import collection, drafts, images, look, stats, undo, youtube  # noqa: F401
     from anki_mcp.server import mcp
 
     mcp.run()

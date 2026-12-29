@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from anki_mcp.collection import Journal
     from anki_mcp.drafts import DraftStore
     from anki_mcp.images import ImageStore
+    from anki_mcp.look import Look
     from anki_mcp.numbering import Counters
 
 INSTRUCTIONS = """\
@@ -89,6 +90,8 @@ class App:
     journal: Journal
     images: ImageStore
     numbering: Counters
+    look: Look
+    data: Path  # the plugin's own folder: drafts, the undo log, backups
     no_dialog: set[str] = field(default_factory=set)  # kinds of change the user said not to be asked about again
     asked: dict[str, float] = field(default_factory=dict)  # question -> when it went to the client
     undoing: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -168,11 +171,12 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
     from anki_mcp.anki import AnkiClient, NoteTypes, is_local
     from anki_mcp.collection import Journal
     from anki_mcp.drafts import DraftStore
+    from anki_mcp.files import data_folder
     from anki_mcp.images import ImageStore, pictures_folder
+    from anki_mcp.look import Look
     from anki_mcp.numbering import Counters
 
-    data_dir = Path.home() / ".anki-mcp"
-    data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir = data_folder()
     images = ImageStore(pictures_folder())
     images.tidy()
     url = os.environ.get("ANKI_CONNECT_URL") or DEFAULT_ANKI_CONNECT_URL
@@ -190,6 +194,8 @@ async def lifespan(server: MCPServer) -> AsyncGenerator[App, None]:
             journal=Journal(data_dir / "journal.jsonl"),
             images=images,
             numbering=Counters(data_dir / "numbering.json"),
+            look=Look(data_dir / "design.json"),
+            data=data_dir,
         )
 
 

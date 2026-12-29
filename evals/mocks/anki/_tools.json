@@ -481,34 +481,120 @@
    }
   },
   {
-   "name": "stats",
-   "title": "Study statistics",
-   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: those the user flagged red, then by again rate, lapses and FSRS difficulty, with flags that hint\nat the cause.",
+   "name": "draft_preview",
+   "title": "Show cards as pictures",
+   "description": "Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with\nthe back of every card and its explanation open, a page for the user to open, and a list of what does not fit\nor does not render (a formula that runs off, code that is too wide, a picture that is missing).\n\nLook at the pictures before the user sees the cards. At most five pictures come back at once.",
    "inputSchema": {
     "properties": {
-     "scope": {
-      "default": "",
-      "description": "Anki search that limits the cards, e.g. 'deck:GAD' or '\"deck:Biology 1\"'",
-      "type": "string"
+     "draft_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The cards of this draft"
      },
-     "days": {
-      "default": 60,
-      "maximum": 365,
-      "minimum": 1,
-      "type": "integer"
+     "cards": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Only these card numbers of the draft"
      },
-     "weak_limit": {
-      "default": 25,
-      "description": "How many weak notes to list; 0 for none",
-      "maximum": 100,
-      "minimum": 0,
-      "type": "integer"
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Instead of a draft: notes that are in Anki, as an Anki search like 'deck:Biology'"
+     },
+     "night": {
+      "default": false,
+      "description": "In dark mode",
+      "type": "boolean"
      }
     },
     "type": "object"
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "card_design",
+   "title": "Set up the look of the cards",
+   "description": "The look of the user's cards. Without arguments nothing changes: it says what is set up and returns\npictures of one card in the plugin's design and in the user's own note type, to show them once.\n\nThe plugin's design: left-aligned text in the system font, the short answer bold and blue, and a button that\nopens the explanation. Existing cards are never touched by this tool.",
+   "inputSchema": {
+    "properties": {
+     "use": {
+      "anyOf": [
+       {
+        "enum": [
+         "plugin",
+         "own"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "'plugin': new cards get the plugin's card design. Its note types Basic (Explain) and Cloze (Explain) are added to Anki if they are missing, and their styling is brought up to this version unless the user changed it. 'own': new cards go into the note types the user has, '## basic' then means the Basic that Anki came with"
+     },
+     "button": {
+      "anyOf": [
+       {
+        "maxLength": 24,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The word on the button that opens the explanation, such as 'Erklärung'"
+     },
+     "restyle": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Note types of the user's that get the plugin's look, e.g. ['Basic', 'Cloze']. Only their styling changes, their cards and templates stay as they are"
+     }
+    },
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": true,
     "openWorldHint": false
@@ -517,7 +603,7 @@
   {
    "name": "draft_add",
    "title": "Add cards to a draft",
-   "description": "Check cards against Anki and add them to a draft. Nothing is written to Anki.\n\nPass 'cards', or 'cards_text' for cards with LaTeX. LaTeX that lost a backslash in JSON is repaired.\nReturns the cards as text to show the user (no HTML, &amp; shows as &). If any card has a problem,\nnone is added and every problem is listed.",
+   "description": "Check cards against Anki and the card rules, and add them to a draft. Nothing is written to Anki.\n\nPass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as text\nto show the user. If any card has a problem, none is added and every problem is listed. Works without Anki\ntoo: deck_export then writes the draft into a file that Anki opens.",
    "inputSchema": {
     "properties": {
      "cards": {
@@ -590,7 +676,7 @@
        }
       ],
       "default": null,
-      "description": "Instead of 'cards': the cards as plain text, where LaTeX needs no doubled backslashes. Each card starts with a line '## <note type>', optionally '| deck: <name> | tags: <a b>' after it ('##' alone: the call's note type). Then 'Field: content' lines; a field runs until the next field name or '##', its line breaks become <br>"
+      "description": "The cards as text. Each card starts with '## basic' or '## cloze' (or '## <note type>' for a note type of the user's; '##' alone: the call's note type), optionally with '| deck: <name> | tags: <a b> | id: <number>' after it. Then 'Field: content' lines; a field runs until the next field name or '##'. A field is light Markdown: **bold**, ==marked==, `code`, ``` blocks with the language, $formula$ and $$formula$$, | tables |, '- ' lists, ![](picture.png), {{c1::gaps}}. LaTeX needs no doubled backslashes"
      },
      "draft_id": {
       "anyOf": [
@@ -1099,6 +1185,40 @@
     "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "stats",
+   "title": "Study statistics",
+   "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: those the user flagged red, then by again rate, lapses and FSRS difficulty, with flags that hint\nat the cause: LONG_QUESTION, LONG_ANSWER, LIST_LIKE, YES_NO and MANY_CLOZES from the card rules, SLOW, LEECH,\nFLAGGED from the reviews.",
+   "inputSchema": {
+    "properties": {
+     "scope": {
+      "default": "",
+      "description": "Anki search that limits the cards, e.g. 'deck:GAD' or '\"deck:Biology 1\"'",
+      "type": "string"
+     },
+     "days": {
+      "default": 60,
+      "maximum": 365,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "weak_limit": {
+      "default": 25,
+      "description": "How many weak notes to list; 0 for none",
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
     "openWorldHint": false
    }
   },

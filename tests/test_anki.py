@@ -152,7 +152,8 @@ async def test_note_types_load_right_after_the_computer_starts(monkeypatch: pyte
     monkeypatch.setattr(anki_module.time, "monotonic", lambda: 12.0)  # twelve seconds since boot, like a CI runner
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         note_types = anki_module.NoteTypes(AnkiClient(http, "http://127.0.0.1:8765"))
-        assert [nt.name for nt in await note_types.all()] == ["Basic"]
+        # next to them the plugin's own note types, which draft_commit brings along
+        assert [nt.name for nt in await note_types.all() if nt.in_anki] == ["Basic"]
 
 
 async def test_a_new_note_type_is_found_and_a_slip_loads_them_only_once(monkeypatch: pytest.MonkeyPatch) -> None:

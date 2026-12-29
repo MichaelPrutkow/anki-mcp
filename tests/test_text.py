@@ -1,7 +1,8 @@
 import pytest
 
+from anki_mcp.anki import NoteType
 from anki_mcp.drafts import DraftCard, _picture_hints
-from anki_mcp.stats import content_flags
+from anki_mcp.stats import card_flags
 from anki_mcp.text import (
     cloze_ords,
     comparable,
@@ -398,14 +399,30 @@ def test_lint_reads_row_breaks_right() -> None:
         ("Rom, Paris, Wien", ["LIST_LIKE"]),
         ("kürzeste Wege, minimale Spannbäume, maximaler Fluss", ["LIST_LIKE"]),
         ("Zwischen 0,5 und 1,5, im Mittel 1,0", []),
-        ("Er sinkt, weil das Angebot bei gleichem Preis größer wird, also gibt es zu viel davon", ["LONG_ANSWER"]),
+        ("Er sinkt, weil das Angebot bei gleichem Preis größer wird, also gibt es zu viel davon", []),
+        ("Er sinkt, weil das Angebot größer wird. " * 6, ["LONG_ANSWER"]),
         ("<code>memcpy(dst, src, n)</code>", []),
         (
-            "<pre><code>def f(xs):\n    seen = set()\n    return [x for x in xs if x not in seen and not seen.add(x)]</code></pre>",
+            "<pre><code>def f(xs):\n    seen = set()\n    return [x for x in xs if x not in seen]</code></pre>",
             [],
         ),
         ("\\(f(a, b, c)\\)", []),
     ],
 )
 def test_what_reads_like_several_facts(answer: str, flags: list[str]) -> None:
-    assert content_flags({"Front": "x", "Back": answer}, False) == flags
+    basic = NoteType("Basic", "basic", ("Front", "Back"))
+    assert card_flags({"Front": "Warum?", "Back": answer}, basic) == flags
+
+
+def test_notes_in_anki_are_judged_by_the_card_rules() -> None:
+    basic = NoteType("Basic", "basic", ("Front", "Back"))
+    cloze = NoteType("Cloze", "cloze", ("Text", "Back Extra"))
+    assert card_flags({"Front": "Ist ein Heap ein Baum?", "Back": "Ja"}, basic) == ["YES_NO"]
+    assert card_flags({"Front": "Nenne die drei Schutzziele.", "Back": "CIA"}, basic) == ["LIST_LIKE"]
+    many = " ".join(f"{{{{c{n}::x{n}}}}}" for n in range(1, 5))
+    assert card_flags({"Text": many, "Back Extra": ""}, cloze) == ["MANY_CLOZES"]
+    assert card_flags({"Occlusion": "{{c1::image-occlusion:rect:left=.1}}"}, NoteType("IO", "io", ("Occlusion",))) == []
+    # in the plugin's design the short answer counts too
+    designed = NoteType("Basic (Explain)", "basic", ("Front", "Back", "Explain"), id=1767225600001)
+    long = "<b>" + "wort " * 13 + "</b>"
+    assert card_flags({"Front": "Warum?", "Back": long, "Explain": ""}, designed) == ["LONG_ANSWER"]

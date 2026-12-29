@@ -9,6 +9,7 @@ from anki_mcp import (  # noqa: F401  importing registers the tools
     collection,
     drafts,
     images,
+    look,
     server,
     stats,
     undo,

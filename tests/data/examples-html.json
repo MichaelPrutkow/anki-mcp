@@ -1,0 +1,85 @@
+{
+ "01-01": {
+  "Front": "Binary search needs a sorted array. What goes wrong on an unsorted one?",
+  "Back": "<b>It can throw away the half with the target.</b> One comparison only says something about a whole half if the values are in order.",
+  "Explain": "Search 5 in <code class=\"n\">[7, 3, 9, 1, 5]</code>. The middle value is 9, and 5 is smaller, so the search goes left. But 5 is at the right end."
+ },
+ "01-02": {
+  "Front": "\"The p-value is 0.03, so there is a 3 % chance that the null hypothesis is true.\" What is wrong with this?",
+  "Back": "<b>It assumes the null hypothesis, it does not rate it.</b> 0.03 is the chance of data at least this extreme if the null hypothesis holds.",
+  "Explain": "Test 1,000 ideas of which only 10 are true. About 30 of the 990 wrong ones still reach a p-value of 0.03 or less, so most of these hits are false alarms."
+ },
+ "01-03": {
+  "Front": "One red blood cell lies in pure water, another in strong salt water. What happens to each?",
+  "Back": "<b>Water: it swells and bursts. Salt: it shrinks.</b> Water moves to the side with more dissolved particles.",
+  "Explain": "The membrane lets water through but holds back most of the salt. A plant cell in pure water would not burst, because its wall holds."
+ },
+ "01-04": {
+  "Front": "You integrate \\(\\int x\\,e^{x}\\,dx\\) by parts. Which factor do you differentiate, and why?",
+  "Back": "<b><span class=\"nb\">\\(x\\),</span> because it becomes 1.</b> What is left is <span class=\"nb\">\\(\\int e^{x}\\,dx\\),</span> and that one you know.",
+  "Explain": "The other way round, the power of \\(x\\) would grow with every step. The result: \\[\\int x\\,e^{x}\\,dx = (x-1)\\,e^{x} + C\\]"
+ },
+ "01-05": {
+  "Front": "How many addresses does an IPv4 network with the prefix /26 have?",
+  "Back": "<b>64.</b> \\(32 - 26 = 6\\) bits are left for the hosts, and <span class=\"nb\">\\(2^{6} = 64\\).</span>",
+  "Explain": "Two of them are not for devices. The first is the address of the network, the last one reaches all devices at once. So 62 devices fit."
+ },
+ "01-06": {
+  "Front": "What does the second call return?<pre class=\"code lang-python\"><span class=\"w\">def</span> add(x, items=[]):<br>    items.append(x)<br>    <span class=\"w\">return</span> items<br><br>add(1)<br>add(2)</pre>",
+  "Back": "<b><code class=\"n\">[1, 2]</code></b> The default list is created once, when the function is defined. Both calls share it.",
+  "Explain": "The usual way out is <code class=\"n\">items=None</code> as the default, and a new list inside the function."
+ },
+ "01-07": {
+  "Front": "<code class=\"n\">ping 8.8.8.8</code> works, <code class=\"n\">ping example.com</code> does not. What is broken?",
+  "Back": "<b>Name resolution (DNS).</b> Packets reach the internet, only the name is not turned into an address.",
+  "Gloss": "(DNS = Domain Name System)"
+ },
+ "01-08": {
+  "Front": "At which point is \\(f'(x) = 0\\) and <span class=\"nb\">\\(f''(x) \\lt  0\\)?</span><img src=\"curve-a.png\">",
+  "Back": "<b>At Q.</b> The curve is flat there and bends down, so Q is a local maximum."
+ },
+ "01-09": {
+  "Front": "2 was just inserted. Which node must become the root, so that this search tree is balanced again?<img src=\"tree-a.png\">",
+  "Back": "<b>5.</b> The tree leans to the left twice, so one rotation to the right at 8 is enough.<img src=\"tree-b.png\">"
+ },
+ "01-10": {
+  "Front": "Two threads each run <code class=\"n\">n += 1</code> once, starting at <span class=\"nb\">\\(n = 0\\).</span> Why can the result be 1?",
+  "Back": "<b>Both read 0 before either of them writes.</b> <code class=\"n\">n += 1</code> is three steps: read, add, write.",
+  "Explain": "This is a race condition. With a lock around the line, the second thread waits until the first has written, and then reads 1."
+ },
+ "01-11": {
+  "Text": "Bayes: \\(P(A \\mid B) = \\dfrac{ {{c1::P(B \\mid A)}} \\; P(A) }{ {{c2::P(B)}} }\\)",
+  "Back": "\\(P(A)\\) is what you believed before you knew about <span class=\"nb\">\\(B\\).</span>"
+ },
+ "01-12": {
+  "Front": "Ayer ____ (ir) al cine con Ana. Which form?",
+  "Back": "<b>Fui.</b> One finished event in the past takes the indefinido. <i>Iba</i> would describe a habit.",
+  "Context": "Spanish, first person singular"
+ },
+ "01-13": {
+  "Front": "A bietet sein Fahrrad für 100 € an. B antwortet: „Für 80 € nehme ich es.“ Was ist Bs Antwort rechtlich?",
+  "Back": "<b>Eine Ablehnung und zugleich ein neuer Antrag.</b> Wer das Angebot ändert, nimmt es nicht an.",
+  "Explain": "§ 150 Abs. 2 BGB. Ein Vertrag kommt erst zustande, wenn A dem neuen Antrag zustimmt."
+ },
+ "01-14": {
+  "Front": "An attacker changes the amount of a bank transfer on its way. Which protection goal is broken?",
+  "Back": "<b>Integrity.</b> The data still arrives and may even be secret, but it is no longer correct."
+ },
+ "01-15": {
+  "Front": "A flood of requests takes a web shop offline for a day. Which protection goal is broken?",
+  "Back": "<b>Availability.</b> Nothing was read or changed, the service just cannot be used."
+ },
+ "01-16": {
+  "Front": "Someone copies a customer list and leaves it untouched. Which protection goal is broken?",
+  "Back": "<b>Confidentiality.</b> Nothing is missing or changed, but the wrong person can read it."
+ },
+ "01-17": {
+  "Front": "The central bank raises interest rates. Why do the prices of old bonds fall?",
+  "Back": "<b>New bonds pay more.</b> An old bond with its low fixed payment only sells at a discount."
+ },
+ "01-18": {
+  "Front": "A test for a disease gave these results. What is its recall?<table class=\"t\"><tr><th></th><th>sick</th><th>healthy</th></tr><tr><td>positive</td><td>40</td><td>10</td></tr><tr><td>negative</td><td>20</td><td>930</td></tr></table>",
+  "Back": "<b>2/3.</b> It found 40 of the 60 sick people. The 10 false alarms belong to the precision.",
+  "Explain": "Precision asks the other way round: how many of the positive ones are really sick? Here 40 of 50."
+ }
+}

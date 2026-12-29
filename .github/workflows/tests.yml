@@ -30,4 +30,5 @@ jobs:
       - name: Types
         run: uv run --frozen pyright src server.py
       - name: Test
-        run: uv run --frozen pytest
+        # with Anki's own library, which opens the packages the plugin builds the way Anki does
+        run: uv run --frozen --with "anki>=25.9" pytest

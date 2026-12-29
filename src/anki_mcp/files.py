@@ -35,3 +35,11 @@ def write_atomic(path: Path, text: str) -> None:
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def data_folder() -> Path:
+    """Where drafts, the undo log and backups are kept: ~/.anki-mcp, or the folder ANKI_MCP_HOME names (for a
+    cloud session, whose home folder is gone with the session)."""
+    folder = Path(os.environ.get("ANKI_MCP_HOME") or Path.home() / ".anki-mcp").expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder

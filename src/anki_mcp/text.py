@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from html.entities import html5
 from urllib.parse import quote
 
+from anki_mcp.cardtext import NEW_BREAK, restore_backslashes, to_html
 from anki_mcp.mathjax_names import ENVIRONMENTS, MACROS
 
 # src="x", src='x' or src=x: Anki shows all three.
@@ -114,7 +115,6 @@ REPAIRED = "Repaired (Anki, the browser or MathJax would have misread it):"
 
 # A LaTeX command written with one backslash in a JSON string loses it if it starts with b, f, n, r or t:
 # "\text" arrives as a tab and "ext", "\frac" as a form feed and "rac". Other letters make the JSON invalid.
-NEW_BREAK = "\x02"  # a line break that find and replace put into a field, until it is repaired
 _LOST = {"\x08": "b", "\x0c": "f", "\n": "n", NEW_BREAK: "n", "\r": "r", "\t": "t"}
 _CONTROL = re.compile(r"[\x02\x08\x0c\n\r\t]([a-zA-Z]*)")
 _NEW_LINE = re.compile(  # after these a formula goes on in the next line
@@ -356,6 +356,8 @@ _MARKDOWN = re.compile(
     r"\|[ \t]*:?-{3,}|!\[[^\]\n]*\]\([^)\n]+\)|\[[^\]\n]+\]\(https?://[^)\n]+\)",
     re.MULTILINE,
 )
+# What is left of Markdown once a card's text is HTML: a sign whose partner is missing.
+_LEFT_OVER = re.compile(r"\*\*\S|\S\*\*|```|(?<![\w=])==(?=\S)|(?<=\S)==(?![\w=])|\$\$|(?<!\\)\$(?=[\\a-zA-Z({])")
 _CLOZE_TOKEN = re.compile(r"\{\{c([\d,]+)::|\}\}")
 _NO_CLOZE = re.compile(r"\{\{(?!c[\d,]+::)\s*[cC]([\d,]+)\s*::?|(?<!\{)\{\s*[cC](\d+)\s*::")
 _OPEN_CODE = re.compile(r"<(pre|code)\b(?!.*</\1>)", re.DOTALL | re.IGNORECASE)
@@ -514,8 +516,9 @@ def _cloze_problems(value: str) -> list[str]:
     return problems
 
 
-def lint(fields: dict[str, str]) -> list[str]:
-    """Formatting slips that Anki accepts but renders wrong."""
+def lint(fields: dict[str, str], as_text: bool = False) -> list[str]:
+    """Formatting slips that Anki accepts but renders wrong. as_text: the fields were made from a card's text, where
+    Markdown is the way to write and a sign that is left over has no partner."""
     problems = []
     for name, value in fields.items():
         no_code = _CODE.sub(" ", value)
@@ -526,11 +529,15 @@ def lint(fields: dict[str, str]) -> list[str]:
             continue
         text = _MATH.sub(" ", no_code)
         outside = _TAG.sub(" ", _BREAK.sub("\n", text))
-        if m := _DOLLAR_MATH.search(outside):
+        if as_text:
+            if m := _LEFT_OVER.search(outside):
+                shown = truncate(m[0].strip(), 30)
+                problems.append(f"{name}: '{shown}' shows as typed: it has no partner, or a space where none belongs")
+        elif m := _DOLLAR_MATH.search(outside):
             problems.append(f"{name}: '{m[0][:30]}' does not render in Anki, use \\( \\) or \\[ \\]")
         elif loose := next((word for word in outside.split() if _LOOSE_LATEX.search(word)), None):
             problems.append(f"{name}: LaTeX outside \\( \\): '{loose}'")
-        if m := _MARKDOWN.search(outside):
+        if not as_text and (m := _MARKDOWN.search(outside)):
             shown = truncate(m[0].strip(), 30)
             problems.append(f"{name}: '{shown}' is Markdown, which Anki shows as it is: use <b>, <code>, <pre>, <img>")
         if _CONTROL_LEFT.search(text):
@@ -548,12 +555,12 @@ def lint(fields: dict[str, str]) -> list[str]:
         problems += [f"{name}: {p}" for p in [*seen, *_cloze_problems(value)]]
 
         tags = sorted({t.lower() for t in _HTML_TAG.findall(_MATH.sub(" ", value))} - set(_ALLOWED_TAGS))
-        if tags:
+        if tags and not as_text:
             allowed = " ".join(_ALLOWED_TAGS)
             problems.append(f"{name}: <{'>, <'.join(tags)}> (keep to {allowed}; if it is meant as text, write &lt;)")
         if m := _COMMENT.search(value):
             problems.append(f"{name}: Anki does not show the comment '{truncate(m[0], 30)}': as text, write &lt;!--")
-        if _DASH.search(text):
+        if _DASH.search(text) and not as_text:  # for a card's text the card rules say so
             problems.append(f"{name}: a dash used as a pause, use a comma, a colon or two sentences")
     return problems
 
@@ -584,6 +591,15 @@ def line_breaks_to_html(value: str) -> str:
         pos = m.end()
     parts.append(value[pos:].replace("\n", "<br>"))
     return re.sub(r"<pre>(\d+)</pre>", lambda m: blocks[int(m[1])], "".join(parts))
+
+
+def render(source: str) -> tuple[str, str, list[str]]:
+    """The text of a field as the HTML that goes to Anki: formulas get back the backslashes JSON took, Markdown
+    becomes HTML, and what MathJax would misread is repaired. Returns the text as it was meant, its HTML and what
+    was repaired."""
+    meant, lost = restore_backslashes(source.replace("\r\n", "\n").strip("\n"))
+    fixed, done = repair(to_html(meant), newlines=False)
+    return meant, fixed, [*lost, *done]
 
 
 def prepare(value: str, newlines: bool = True) -> tuple[str, list[str]]:

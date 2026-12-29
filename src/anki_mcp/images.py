@@ -107,10 +107,11 @@ class ImageStore:
         return path
 
     def tidy(self) -> None:
-        """Remove what nothing uses any more: old pictures of masks, and text positions of images that are gone."""
+        """Remove what nothing uses any more: old pictures of masks and of cards, and text positions of images that
+        are gone."""
         too_old = time.time() - PREVIEW_DAYS * 86400
         for folder, unused in (
-            (self.previews, lambda file: file.suffix == ".png" and file.stat().st_mtime < too_old),
+            (self.previews, lambda file: file.suffix in (".png", ".html") and file.stat().st_mtime < too_old),
             (self._labels, lambda file: file.suffix == ".json" and not (self.folder / file.stem).is_file()),
         ):
             try:

@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 import pytest
-from fake_anki import MODELS, FakeAnki
+from fake_anki import MODELS, STOCK_CSS, FakeAnki
 from helpers import (
     BASIC,
     BOTH_PROTOCOLS,
@@ -440,7 +440,7 @@ CARDS_TEXT = r"""## Basic | tags: kap3 tupelkalkuel
 Front: Wie schreibt man \(\exists t \in R\,(P(t))\) ohne \(t \in R\) in der Klammer?
 Back: \(\exists t\,(t \in R \land P(t))\)
 
-## cloze | deck: Math::Analysis
+## Cloze | deck: Math::Analysis
 Text: \(\text{DOM}(P)\) enthält alle {{c1::Konstanten aus \(P\) }}.
 Back Extra: Erste Zeile
 zweite Zeile
@@ -450,7 +450,7 @@ zweite Zeile
 async def test_cards_text_needs_no_json_escaping(client: Client, anki: FakeAnki) -> None:
     text = await call(client, "draft_add", cards_text=CARDS_TEXT, deck="Math", note_type="Basic")
     assert "added #1-#2" in text and "#2 Cloze (c1), deck Math::Analysis" in text
-    assert "Back Extra: Erste Zeile\n  zweite Zeile" in text and "Tags: kap3 tupelkalkuel" in text
+    assert "Back Extra: Erste Zeile\nzweite Zeile" in text and "Tags: kap3 tupelkalkuel" in text
     await call(client, "draft_commit", draft_id=draft_id(text))
     first, second = (anki.notes[n] for n in sorted(anki.notes))
     assert first["fields"]["Back"]["value"] == r"\(\exists t\,(t \in R \land P(t))\)"
@@ -468,7 +468,7 @@ async def test_cards_text_does_not_swallow_a_misspelled_field(client: Client, an
     text = "## Cloze\nText: {{c1::Rom}} liegt am Tiber\nExtra: seit 753 v. Chr.\n## Basic\nFront: a\nTags: kap3"
     text = await fails(client, "draft_add", cards_text=text, deck="Math")
     assert "line 3, 'Extra:' is no field. Cloze has: Text, Back Extra." in text
-    assert "line 6, 'Tags:' is no field" in text and "Tags and deck go into the '##' line" in text
+    assert "line 6, 'Tags:' is no field" in text and "Tags, deck and id go into the '##' line" in text
     # A colon in the content is fine, and so is such a word at the start of a line that is indented.
     content = "## Basic\nFront: Was heißt das?\nBack: Merke: ja\nWichtig: nein\n Back to back: vielleicht"
     await call(client, "draft_add", cards_text=content, deck="Math")
@@ -604,11 +604,11 @@ async def test_the_same_question_about_another_picture_is_no_near_duplicate(clie
 async def test_near_duplicates_and_long_answers_get_hints(client: Client, anki: FakeAnki) -> None:
     anki.add_user_note("Was ist ein Schlüsselkandidat in SQL?", "x")
     near = {"fields": {"Front": "Was ist ein Schlüsselkandidat?", "Back": "y"}}
-    long = {"fields": {"Front": "Was gilt für die Hauptstadt?", "Back": " ".join(["Wort"] * 20)}}
+    long = {"fields": {"Front": "Was gilt für die Hauptstadt?", "Back": " ".join(["Wort"] * 40)}}
     formula = {"fields": {"Front": "Wie lautet die Formel?", "Back": "\\(f(a, b, c) = g(x, y)\\)"}}
     text = await call(client, "draft_add", cards=[near, long, formula], deck="Math", note_type="Basic")
     assert "#1 reads like note" in text and "Schlüsselkandidat in SQL" in text
-    assert "#2 the answer has more than 15 words" in text
+    assert "#2 Back has 40 words: aim for 20, split the card" in text
     assert "#2 reads like" not in text and "#3 the answer" not in text
 
 
@@ -648,7 +648,7 @@ async def test_math_css_is_added_once_and_undone(client: Client, anki: FakeAnki)
     assert 'mjx-container[display="true"]' in anki.css["Basic"]
     assert "Already set up: Basic" in await call(client, "math_css", note_types=["Basic"])
     await call(client, "undo", batch_id=batch_id(text))
-    assert anki.css["Basic"] == ".card { font-size: 20px; }"
+    assert anki.css["Basic"] == STOCK_CSS
     assert "does not exist" in await fails(client, "math_css", note_types=["Nope"])
     anki.css["Basic"] += f"\n{collection.OLD_MATH_CSS_MARK} scroll */ /* end anki-for-claude */"
     assert "Already set up: Basic" in await call(client, "math_css", note_types=["Basic"])
@@ -1139,7 +1139,7 @@ async def test_line_breaks_become_br_and_formulas_keep_theirs(client: Client, an
     assert "Repaired" not in await call(client, "draft_edit", draft_id=draft, edits=[edit])
     await call(client, "draft_commit", draft_id=draft)
     backs = [anki.notes[nid]["fields"]["Back"]["value"] for nid in sorted(anki.notes)]
-    assert backs == ["eins<br>zwei", "\\[x\nsim(a, b) = 1\\]"]
+    assert backs == ["eins<br>zwei", "\\[x sim(a, b) = 1\\]"]
 
 
 async def test_cards_added_before_anki_stopped_answering_are_not_lost(client: Client, anki: FakeAnki) -> None:

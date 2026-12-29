@@ -3,18 +3,41 @@ not exist it does what the real one does: some actions skip it, others refuse th
 
 import asyncio
 import base64
+import copy
 import json
 import re
+import sqlite3
+import tempfile
 import time
 import unicodedata
+import zipfile
+from pathlib import Path
 from typing import Any
 
 import httpx
 
+STOCK_CSS = ".card { font-family: arial; font-size: 20px; text-align: center; color: black; background-color: white; }"
 MODELS = [
-    {"name": "Basic", "type": 0, "flds": [{"name": "Front", "ord": 0}, {"name": "Back", "ord": 1}]},
-    {"name": "Cloze", "type": 1, "flds": [{"name": "Text", "ord": 0}, {"name": "Back Extra", "ord": 1}]},
     {
+        "id": 1700000000001,
+        "name": "Basic",
+        "type": 0,
+        "originalStockKind": 1,
+        "flds": [{"name": "Front", "ord": 0}, {"name": "Back", "ord": 1}],
+        "tmpls": [
+            {"name": "Card 1", "ord": 0, "qfmt": "{{Front}}", "afmt": "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}"}
+        ],
+    },
+    {
+        "id": 1700000000002,
+        "name": "Cloze",
+        "type": 1,
+        "originalStockKind": 5,
+        "flds": [{"name": "Text", "ord": 0}, {"name": "Back Extra", "ord": 1}],
+        "tmpls": [{"name": "Cloze", "ord": 0, "qfmt": "{{cloze:Text}}", "afmt": "{{cloze:Text}}<br>\n{{Back Extra}}"}],
+    },
+    {
+        "id": 1700000000003,
         "name": "Image Occlusion",
         "type": 1,
         "originalStockKind": 6,
@@ -39,7 +62,10 @@ class FakeAnki:
         # cloze number after the first, are here.
         self.more_cards: dict[int, dict[str, Any]] = {}
         self.media: dict[str, bytes] = {}
-        self.css = {m["name"]: ".card { font-size: 20px; }" for m in MODELS}
+        self.models = copy.deepcopy(MODELS)  # a package brings its own note types along
+        self.css = {m["name"]: STOCK_CSS for m in MODELS}
+        self.imported: list[str] = []  # the packages that were imported, by path
+        self.exported: list[tuple[str, str, bool]] = []  # deck, path, with the review history
         self.weak_cards: list[int] = []  # what findCards returns for the weak-card search of stats
         self.clearest_cards: list[int] = []  # ... and for the search of cards failed lately, leeches and red flags
         self.cards: dict[int, dict[str, Any]] = {}  # what cardsInfo says about a card, on top of its defaults
@@ -121,10 +147,24 @@ class FakeAnki:
         return out
 
     def modelNames(self) -> list[str]:
-        return [m["name"] for m in MODELS]
+        return [m["name"] for m in self.models]
+
+    def modelNamesAndIds(self) -> dict[str, int]:
+        return {m["name"]: m["id"] for m in self.models}
 
     def findModelsByName(self, modelNames: list[str]) -> list[dict[str, Any]]:
-        return [m for m in MODELS if m["name"] in modelNames]
+        return [{**m, "css": self.css[m["name"]]} for m in self.models if m["name"] in modelNames]
+
+    def modelTemplates(self, modelName: str) -> dict[str, dict[str, str]]:
+        model = next(m for m in self.models if m["name"] == modelName)
+        return {t["name"]: {"Front": t["qfmt"], "Back": t["afmt"]} for t in model.get("tmpls", [])}
+
+    def updateModelTemplates(self, model: dict[str, Any]) -> None:
+        stored = next(m for m in self.models if m["name"] == model["name"])
+        for template in stored.get("tmpls", []):
+            sides = model["templates"].get(template["name"], {})
+            template["qfmt"] = sides.get("Front", template["qfmt"])
+            template["afmt"] = sides.get("Back", template["afmt"])
 
     def canAddNotesWithErrorDetail(self, notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
@@ -140,7 +180,7 @@ class FakeAnki:
         self._validate(note)
         self._added += 1
         nid = self.clock * 1000 + self._added
-        model = next(m for m in MODELS if m["name"] == note["modelName"])
+        model = next(m for m in self.models if m["name"] == note["modelName"])
         self.notes[nid] = {
             "noteId": nid,
             "modelName": note["modelName"],
@@ -326,8 +366,69 @@ class FakeAnki:
     def sync(self) -> None:
         return None
 
+    def exportPackage(self, deck: str, path: str, includeSched: bool = False) -> bool:
+        if self._spelled(deck) not in self.decks:
+            return False
+        Path(path).write_bytes(b"a package of " + deck.encode())
+        self.exported.append((deck, path, includeSched))
+        return True
+
+    def importPackage(self, path: str) -> bool:
+        """What Anki 26.11 does with a package, as far as the plugin relies on it: a note type comes along if none
+        has its id, a note with a known guid gets the package's fields and tags and keeps its deck and its reviews,
+        a new one goes into the deck the package names. A note whose note type has other fields here is left out."""
+        self.imported.append(path)
+        with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(path) as package:
+            package.extract("collection.anki2", folder)
+            names = json.loads(package.read("media"))
+            for number, name in names.items():
+                self.media[name] = package.read(number)
+            db = sqlite3.connect(Path(folder) / "collection.anki2")
+            models, decks = (json.loads(text) for text in db.execute("SELECT models, decks FROM col").fetchone())
+            notes = db.execute("SELECT id, guid, mid, tags, flds FROM notes ORDER BY id").fetchall()
+            cards = db.execute("SELECT nid, did, ord FROM cards ORDER BY due").fetchall()
+            db.close()
+        here = {m["id"]: m for m in self.models}
+        for model in models.values():
+            if model["id"] not in here:
+                taken = {m["name"] for m in self.models}
+                model = {**model, "name": model["name"] + "+" * (model["name"] in taken)}
+                self.models.append(model)
+                self.css[model["name"]] = model["css"]
+                here[model["id"]] = model
+        by_guid = {note["guid"]: note for note in self.notes.values() if "guid" in note}
+        for nid, guid, mid, tags, flds in notes:
+            model = here[mid]
+            names = [f["name"] for f in sorted(model["flds"], key=lambda f: f["ord"])]
+            if names != [f["name"] for f in sorted(models[str(mid)]["flds"], key=lambda f: f["ord"])]:
+                continue  # Anki 26.11 imports it into a second note type, or asks for a full sync
+            values = dict(zip(names, flds.split("\x1f"), strict=True))
+            if known := by_guid.get(guid):
+                for name, value in values.items():
+                    known["fields"][name]["value"] = _nfc(value)
+                known["tags"], known["mod"] = tags.split(), self.clock
+                continue
+            self._added += 1
+            new = self.clock * 1000 + self._added
+            did = next(did for note, did, _ in cards if note == nid)
+            deck = "Default" if did == 1 else decks[str(did)]["name"]
+            self.decks.setdefault(deck, max(self.decks.values()) + 1)
+            self.notes[new] = {
+                "noteId": new,
+                "guid": guid,
+                "modelName": model["name"],
+                "deck": deck,
+                "tags": tags.split(),
+                "fields": {name: {"value": _nfc(value), "order": i} for i, (name, value) in enumerate(values.items())},
+                "mod": self.clock,
+                "studied": False,
+            }
+            for ord_ in sorted(ord_ for note, _, ord_ in cards if note == nid)[1:]:
+                self.more_cards[new * 100 + ord_] = {"note": new, "deck": deck, "studied": False}
+        return True
+
     def _validate(self, note: dict[str, Any]) -> None:
-        model = next((m for m in MODELS if m["name"] == note["modelName"]), None)
+        model = next((m for m in self.models if m["name"] == note["modelName"]), None)
         if model is None:
             raise ValueError(f"model was not found: {note['modelName']}")
         if self._spelled(note["deckName"]) not in self.decks:

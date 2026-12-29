@@ -299,10 +299,27 @@ async def overview(
 
     lines += ["", "Note types (name [kind]: fields in order):"]
     for nt in sorted(await a.note_types.all(fresh=True), key=lambda n: n.name.lower()):
-        lines.append(f"{nt.name} [{nt.label}]: " + " | ".join(nt.fields))
+        if nt.in_anki:
+            lines.append(f"{nt.name} [{nt.label}]: " + " | ".join(nt.fields))
+    lines += ["", _card_design(a)]
     if not dot_command():
         lines += ["", "Graphviz is not installed, so render_graph does not work (macOS: brew install graphviz)."]
     return "\n".join(lines)
+
+
+def _card_design(a: App) -> str:
+    """Which note types new cards get, in one line."""
+    kinds = {kind: a.note_types.of_kind(kind, own=a.look.own) for kind in ("basic", "cloze")}
+    means = ", ".join(f"'## {kind}' is {nt.name}" for kind, nt in kinds.items() if nt)
+    if a.look.own:
+        return f"Card design: the user keeps their own note types. In cards_text {means}."
+    line = f"Card design: the plugin's. In cards_text {means}."
+    if coming := [nt.name for nt in kinds.values() if nt and not nt.in_anki]:
+        line += (
+            f" {' and '.join(coming)} are not in Anki yet: draft_commit adds them with the first cards, and "
+            "card_design returns a picture of the design to show the user before that."
+        )
+    return line
 
 
 async def _decks_of(a: App, infos: list[dict[str, Any]]) -> dict[int, str]:

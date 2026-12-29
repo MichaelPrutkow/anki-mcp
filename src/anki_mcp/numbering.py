@@ -149,6 +149,8 @@ def _field_for(nt: NoteType, values: dict[str, str]) -> str | None:
 
     Never a field with "hidden" in its name: add-ons like Image Occlusion Enhanced keep ids there ("ID (hidden)").
     """
+    if nt.designed:  # the plugin's note types show the field ID in a corner of the card
+        return None if strip_html(values.get("ID", "")) else "ID"  # a card from a file brings its own number
     if nt.kind == "io":
         name = (nt.io_fields or {}).get("header")
     elif nt.kind == "cloze":

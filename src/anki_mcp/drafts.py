@@ -21,8 +21,20 @@ from mcp.server.mcpserver import Image as McpImage
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AwareDatetime, BaseModel, Field
 
-from anki_mcp import numbering
-from anki_mcp.anki import AnkiError, NoteType, canonical_deck, canonical_tag, deck_query, folded, similar_decks
+from anki_mcp import numbering, rules
+from anki_mcp.anki import (
+    WITHOUT_ANKI,
+    AnkiAway,
+    AnkiError,
+    NoteType,
+    canonical_deck,
+    canonical_tag,
+    deck_query,
+    folded,
+    similar_decks,
+)
+from anki_mcp.cardtext import KINDS, Card, blocks, head, read_cards, to_text
+from anki_mcp.collection import journaled
 from anki_mcp.files import locked, write_atomic
 from anki_mcp.images import (
     downscale,
@@ -33,10 +45,10 @@ from anki_mcp.images import (
     replace_images,
     upload_images,
 )
+from anki_mcp.look import PLUGIN, install
 from anki_mcp.occlusion import Label, Mask, build_field, draw_masks, find_labels, is_covered, mask_on, parse_field
 from anki_mcp.server import ADDS, BATCH_PREFIX, CREATED_TAG, DRAFT, READ_ONLY, App, Ctx, app, tool
 from anki_mcp.server import confirm as ask  # draft_commit has a parameter called confirm
-from anki_mcp.stats import content_flags
 from anki_mcp.text import (
     NEW_BREAK,
     PLACEHOLDER,
@@ -45,10 +57,10 @@ from anki_mcp.text import (
     cloze_ords,
     comparable,
     count,
-    line_breaks_to_html,
     lint,
     prepare,
     readable,
+    render,
     strip_html,
     truncate,
 )
@@ -76,7 +88,8 @@ class DraftCard(BaseModel):
     n: int = 0
     deck: str
     note_type: str
-    fields: dict[str, str]
+    fields: dict[str, str]  # as HTML, the way they go to Anki
+    text: dict[str, str] = {}  # the same fields as they were written, for a card that came as text
     tags: list[str] = []  # every tag the note gets, apart from the plugin's own
     allow_duplicate: bool = False
     picture: int | None = None  # checksum of the picture its masks were placed on
@@ -200,97 +213,64 @@ class DraftStore:
 # --- cards as plain text -------------------------------------------------------------
 
 CARDS_TEXT = (
-    "Instead of 'cards': the cards as plain text, where LaTeX needs no doubled backslashes. Each card starts with "
-    "a line '## <note type>', optionally '| deck: <name> | tags: <a b>' after it ('##' alone: the call's note "
-    "type). Then 'Field: content' lines; a field runs until the next field name or '##', its line breaks become <br>"
+    "The cards as text. Each card starts with '## basic' or '## cloze' (or '## <note type>' for a note type of the "
+    "user's; '##' alone: the call's note type), optionally with '| deck: <name> | tags: <a b> | id: <number>' after "
+    "it. Then 'Field: content' lines; a field runs until the next field name or '##'. A field is light Markdown: "
+    "**bold**, ==marked==, `code`, ``` blocks with the language, $formula$ and $$formula$$, | tables |, '- ' "
+    "lists, ![](picture.png), {{c1::gaps}}. LaTeX needs no doubled backslashes"
 )
-_CARD_START = re.compile(r"^##(?!#)(.*)$")
-_FIELD_LINE = re.compile(r"^\s*([^:\n]{1,80}?)\s*:[ \t]?(.*)$")
 
 
-def _misnamed(name: str, nt: NoteType) -> bool:
-    """Whether a line begins like a field or a setting of the card and is none: "Extra:" for "Back Extra:"."""
-    word = name.strip().lower()
-    return word in ("tag", "tags", "deck", "note type") or any(word in field.lower().split() for field in nt.fields)
-
-
-async def _parse_cards_text(a: App, text: str, note_type: str | None) -> list[CardIn]:
-    types = {nt.name.lower(): nt for nt in await a.note_types.all()}
-    blocks: list[tuple[int, str, list[tuple[int, str]]]] = []
-    problems: list[str] = []
-    # Not splitlines(): it also breaks at a form feed or "\r", all that is left of a \frac or \rho that lost its
-    # backslash in JSON and can still be repaired.
-    for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), start=1):
-        if m := _CARD_START.match(line):
-            blocks.append((number, m[1], []))
-        elif blocks:
-            blocks[-1][2].append((number, line))
-        elif line.strip():
-            problems.append(f"line {number}: text before the first card. Each card starts with '## <note type>'")
-    if not blocks and not problems:
-        problems.append("no card. Each card starts with a line '## <note type>'")
-
-    cards: list[CardIn] = []
-    for index, (number, head, body) in enumerate(blocks, start=1):
-        label = f"card {index} (line {number})"
-        name, deck, tags = None, None, []
-        for part in head.split("|"):
-            key, colon, value = part.partition(":")
-            if not colon:
-                name = part.strip() or name
-            elif key.strip().lower() == "deck":
-                deck = value.strip()
-            elif key.strip().lower() == "tags":
-                tags = value.split()
-            else:
-                problems.append(f"{label}: '{part.strip()}' is not 'deck: <name>' or 'tags: <a b>'")
-        nt = types.get((name or note_type or "").lower())
-        if nt is None:
-            wanted = f"no note type '{name or note_type}'" if name or note_type else "no note type"
-            problems.append(f"{label}: {wanted}. Note types: {', '.join(sorted(t.name for t in types.values()))}")
-            continue
-        lookup = {field.lower(): field for field in nt.fields}
-        fields: dict[str, str] = {}
-        current = None
-        for line_number, line in body:
-            m = _FIELD_LINE.match(line)
-            if m and m[1].strip().lower() in lookup:
-                current = lookup[m[1].strip().lower()]
-                if current in fields:
-                    problems.append(
-                        f"{label}: {current} appears twice, again in line {line_number}. If that line is content, "
-                        "put <br> in front of it in place of the line break"
-                    )
-                fields[current] = m[2]
-            elif m and not line[0].isspace() and _misnamed(m[1], nt):
-                problems.append(
-                    f"{label}: line {line_number}, '{m[1].strip()}:' is no field. {nt.name} has: "
-                    f"{', '.join(nt.fields)}. Tags and deck go into the '##' line. If the line is content, begin it "
-                    "with a space"
-                )
-            elif current:
-                fields[current] += "\n" + line
-            elif line.strip():
-                problems.append(
-                    f"{label}: line {line_number} is not 'Field: content'. {nt.name} has: {', '.join(nt.fields)}"
-                )
-                break
-        if not fields:
-            problems.append(f"{label}: no fields. {nt.name} has: {', '.join(nt.fields)}")
-            continue
-        cards.append(
-            CardIn(
-                fields={k: line_breaks_to_html(v.strip()) for k, v in fields.items()},
-                tags=tags,
-                note_type=nt.name if name else None,
-                deck=deck,
-            )
+async def _note_type(a: App, name: str) -> NoteType | str:
+    """The note type a card names, or what to tell Claude if there is none. 'basic' and 'cloze' are the plugin's
+    card design, or the note types Anki came with if the user keeps those. A name spelled as in Anki always wins."""
+    types = await a.note_types.all()
+    if exact := next((nt for nt in types if nt.name == name), None):
+        return exact
+    if name in KINDS:
+        if found := a.note_types.of_kind(name, own=a.look.own):
+            return found
+        return (
+            f"a note type of the user's is called like the plugin's for '{name}'. Ask them to rename theirs in "
+            "Anki, or name the note type to use"
         )
+    if lowered := next((nt for nt in types if nt.name.lower() == name.lower()), None):
+        return lowered
+    wanted = f"no note type '{name}'" if name else "no note type: begin the card with '## basic' or '## cloze'"
+    return f"{wanted}. There are: basic, cloze, {', '.join(sorted(nt.name for nt in types))}"
+
+
+def _written(nt: NoteType) -> tuple[str, ...]:
+    """The fields a card's text fills. In the plugin's note types the number comes from 'id:' in the '##' line."""
+    return tuple(name for name in nt.fields if name != "ID") if nt.designed else nt.fields
+
+
+async def _read_cards_text(a: App, text: str, note_type: str | None) -> list[tuple[Card, NoteType]]:
+    """The cards of a cards_text, each with its note type."""
+    named: dict[str, NoteType | str] = {}
+    for kind in {head(top)[0].kind or note_type or "" for _, top, _ in blocks(text)[0]}:
+        named[kind] = await _note_type(a, kind)
+
+    def fields_of(kind: str) -> tuple[str, tuple[str, ...]] | str:
+        nt = named[kind or note_type or ""]
+        return nt if isinstance(nt, str) else (nt.name, _written(nt))
+
+    cards, problems = read_cards(text, fields_of)
+    found = [(card, nt) for card in cards if isinstance(nt := named[card.kind or note_type or ""], NoteType)]
+    for card, nt in found:
+        if card.id and not nt.designed:
+            problems.append(
+                f"card {card.id} (line {card.line}): {nt.name} has no field for 'id: {card.id}', only the note types "
+                "of the plugin's card design have one. Leave it out"
+            )
     if problems:
         raise ToolError("Nothing was added. Fix these in cards_text and send it again:\n" + "\n".join(problems))
-    if len(cards) > MAX_CARDS:
-        raise ToolError(f"cards_text has {len(cards)} cards. Send at most {MAX_CARDS}, the rest with the draft_id.")
-    return cards
+    if len(found) > MAX_CARDS:
+        raise ToolError(
+            f"cards_text has {len(found)} cards. Send at most {MAX_CARDS}, the rest with the draft_id. A whole deck "
+            "is better kept as card files: deck_check reads any number of them."
+        )
+    return found
 
 
 # --- checks --------------------------------------------------------------------------
@@ -299,9 +279,19 @@ Sent = tuple[DraftCard, NoteType, dict[str, str]]  # a card, its note type and i
 
 
 async def _refusals(a: App, sent: list[Sent], decks: dict[str, int]) -> list[str]:
-    """Why Anki would not take each of these cards. Empty for those it takes."""
-    if not sent:
-        return []
+    """Why Anki would not take each of these cards. Empty for those it takes, and for those it cannot be asked
+    about: a card for a note type of the plugin's that Anki does not have yet has no copy there, and the card rules
+    have looked at its fields."""
+    reasons = [""] * len(sent)
+    asked = [i for i, (_, nt, _) in enumerate(sent) if nt.in_anki]
+    if asked and not a.note_types.away:
+        answers = await _asked(a, [sent[i] for i in asked], decks)
+        for i, reason in zip(asked, answers, strict=True):
+            reasons[i] = reason
+    return reasons
+
+
+async def _asked(a: App, sent: list[Sent], decks: dict[str, int]) -> list[str]:
     # Decks that do not exist yet are created by draft_commit. For their cards the default deck is asked, which has id 1
     # and another name in every language. Anki's duplicate check is collection-wide anyway.
     stand_in = next((name for name, deck_id in decks.items() if deck_id == 1), "Default")
@@ -348,7 +338,10 @@ async def _check(
             continue  # its note type is gone from Anki: draft_commit says so, the other cards are not held up
         seen.add((other.note_type, strip_html(other.fields.get(nt.fields[0], ""), names=True).lower()))
 
-    decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+    try:
+        decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
+    except AnkiAway:  # the cards can still be drafted, and go into a file instead of into Anki
+        decks = {}
     not_in_folder = {
         name
         for _, card in cards
@@ -356,7 +349,8 @@ async def _check(
         for name in local_images(value)
         if not a.images.has(name)
     }
-    in_anki = await in_media(a, not_in_folder)  # an image of an existing note can be used again
+    # An image of an existing note can be used again.
+    in_anki = await in_media(a, not_in_folder) if not a.note_types.away else set()
     to_ask: list[tuple[str, DraftCard, NoteType]] = []
     for label, card in cards:
         # Anki ignores case in deck names: 'math' would go into 'Math', and the draft should say so.
@@ -364,7 +358,7 @@ async def _check(
         if not card.deck:
             refuse(label, "the deck has no name")
             continue
-        if card.deck not in decks:
+        if card.deck not in decks and decks:
             # A bare subdeck name would silently create a new top-level deck.
             similar = [d for d in decks if folded(d).endswith("::" + folded(card.deck))]
             if similar:
@@ -407,7 +401,7 @@ async def _check(
         if reason:
             refuse(label, reason)
     new_decks = {}
-    for deck in sorted({card.deck for _, card in cards} - decks.keys()):
+    for deck in sorted({card.deck for _, card in cards} - decks.keys()) if decks else []:
         similar = similar_decks(deck, decks)
         new_decks[deck] = similar[0] if similar else None
     lines = []
@@ -440,12 +434,28 @@ def _repair(cards: list[DraftCard], newlines: bool = True, only: list[set[str]] 
     repaired = []
     for i, card in enumerate(cards):
         done = []
-        for name, value in list(card.fields.items()):
+        for name, value in list(card.fields.items()) if not card.text else []:  # text is repaired as it is rendered
             if only is not None and name.strip().lower() not in only[i]:
                 continue
             card.fields[name], what = prepare(value, newlines)
             if what:
                 done.append(f"{name} {', '.join(what)}")
+        repaired.append(done)
+    return repaired
+
+
+def _render(cards: list[DraftCard], only: list[set[str]] | None = None) -> list[list[str]]:
+    """Make the HTML of the cards that came as text, in place. Returns, per card, what was repaired on the way.
+    'only' names, per card and in lower case, the fields whose text is new."""
+    repaired = []
+    for i, card in enumerate(cards):
+        done = []
+        for name, source in card.text.items():
+            if only is None or name.lower() in only[i]:
+                card.text[name], card.fields[name], what = render(source)
+                if what:
+                    done.append(f"{name} {', '.join(what)}")
+        card.fields = {name: card.fields[name] for name in card.text} if card.text else card.fields
         repaired.append(done)
     return repaired
 
@@ -459,25 +469,38 @@ def _warnings(cards: list[DraftCard], note_types: dict[str, NoteType]) -> list[s
     for card in cards:
         nt = note_types.get(card.note_type)
         if nt and nt.kind != "io":
-            lines.extend(f"#{card.n} {problem}" for problem in lint(card.fields))
+            lines.extend(f"#{card.n} {problem}" for problem in lint(card.fields, as_text=bool(card.text)))
     return lines
 
 
-_RULES = {
-    "LONG_ANSWER": "the answer has more than 15 words: keep it to a phrase, or split the card",
-    "LIST_LIKE": "the answer reads like a list: split it, a list becomes cloze deletions",
-    "MANY_CLOZES": "more than five cloze numbers on one note: split it",
-}
+def _as_card(card: DraftCard, nt: NoteType) -> Card:
+    """A draft's card as the card rules read it: its text, or the text its HTML stands for."""
+    source = card.text or {name: to_text(value) for name, value in card.fields.items()}
+    fields = {name: source[name] for name in nt.fields if name in source and name != "ID"}
+    return Card(nt.name, id=strip_html(card.fields.get("ID", "")) if nt.designed else "", fields=fields)
 
 
-def _rule_hints(cards: list[DraftCard], note_types: dict[str, NoteType]) -> list[str]:
-    lines = []
-    for card in cards:
+def _judge(
+    cards: list[tuple[str, DraftCard]], others: list[DraftCard], note_types: dict[str, NoteType]
+) -> tuple[list[str], list[str]]:
+    """What the card rules say about these cards, and about them next to the other cards of the draft: what has
+    to be fixed, and what to look at. A card that came as HTML is only looked at: Anki and the formatting checks
+    say what is wrong with it. In a note type of the user's a long card is their choice, so there it is a hint."""
+    found: list[rules.Finding] = []
+    entries: list[rules.Entry] = []
+    new = {label for label, _ in cards}
+    for label, card in [*((f"#{other.n}", other) for other in others), *cards]:
         nt = note_types.get(card.note_type)
-        if nt and nt.kind != "io":
-            ordered = {name: card.fields[name] for name in nt.fields if name in card.fields}
-            lines.extend(f"#{card.n} {_RULES[flag]}" for flag in content_flags(ordered, nt.kind == "cloze"))
-    return lines
+        if nt is None or nt.kind == "io":
+            continue
+        entry = (label, _as_card(card, nt), nt.fields, nt.kind == "cloze")
+        entries.append(entry)
+        if label in new:
+            one = rules.check(entry[1], nt.fields, nt.kind == "cloze", strict=nt.designed, label=label)
+            found += one if card.text else [finding for finding in one if finding.level == "check"]
+    found += [f for f in rules.check_together(entries, similar=False) if {f.card, f.other} & new or f.card == "all"]
+    errors = [f"{f.card}: {f.text}" for f in found if f.level == "error"]
+    return errors, [f"{f.card} {f.text}" if f.card != "all" else f.text for f in found if f.level == "check"]
 
 
 _WORD = re.compile(r"\w{4,}")
@@ -593,7 +616,10 @@ def _card_text(card: DraftCard, nt: NoteType | None, deck: str, common: set[str]
         head += f", deck {card.deck}"
 
     lines = [head]
-    for name, value in fields.items():
+    if card.text:  # as it was written, so that what Claude reads is what it sends to change the card
+        lines[0] += f", id {card.text['ID']}" if "ID" in card.text else ""
+        lines += [f"{name}: {source}" for name, source in card.text.items() if name != "ID"]
+    for name, value in fields.items() if not card.text else []:
         first, *rest = readable(value).split("\n")
         if first:
             lines.append(f"{name}: {first}")
@@ -673,6 +699,29 @@ def _added(draft: Draft, cards: list[DraftCard], new_decks: dict[str, str | None
 
 
 NEXT_STEP = "Show the cards to the user. Apply their changes with draft_edit; when they approve, call draft_commit."
+RULES = "From the card rules. Fix each with draft_edit, or leave it if this card has a reason to be that way:"
+NEW_LOOK = (
+    "These cards are in the plugin's card design, which this Anki does not have yet: draft_commit adds its note "
+    "types {names} with the cards, the user's other cards stay as they are. Tell the user so in one sentence when "
+    'you show the cards. If they would rather keep their own note types, call card_design(use="own") and send '
+    "the cards again."
+)
+
+
+def _named(found: NoteType | str) -> str:
+    if isinstance(found, str):
+        raise ToolError(f"Nothing was added: {found}.")
+    return found.name
+
+
+def _without_anki(a: App, cards: list[DraftCard], note_types: dict[str, NoteType]) -> list[str]:
+    """What to say about cards that Anki could not be asked about, or whose note types it does not have yet."""
+    if a.note_types.away:
+        return [f"Anki is not running here, so the cards were not compared with the collection. {WITHOUT_ANKI}"]
+    coming = sorted({nt.name for card in cards if (nt := note_types.get(card.note_type)) and not nt.in_anki})
+    return [NEW_LOOK.format(names=" and ".join(coming))] if coming else []
+
+
 QUIET_STEP = (
     "The cards are not shown (echo=false); draft_show shows them. Call draft_commit once the user has approved them, "
     "or right away if they asked for the cards to be added without seeing them."
@@ -702,30 +751,44 @@ async def draft_add(
     allow_duplicate: Annotated[bool, Field(description="Allow cards whose first field already exists")] = False,
     echo: Annotated[bool, Field(description=ECHO)] = True,
 ) -> str:
-    """Check cards against Anki and add them to a draft. Nothing is written to Anki.
+    """Check cards against Anki and the card rules, and add them to a draft. Nothing is written to Anki.
 
-    Pass 'cards', or 'cards_text' for cards with LaTeX. LaTeX that lost a backslash in JSON is repaired.
-    Returns the cards as text to show the user (no HTML, &amp; shows as &). If any card has a problem,
-    none is added and every problem is listed.
+    Pass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as text
+    to show the user. If any card has a problem, none is added and every problem is listed. Works without Anki
+    too: deck_export then writes the draft into a file that Anki opens.
     """
     a = app(ctx)
     if cards is not None and cards_text is not None:
         raise ToolError("Pass the cards as 'cards' or as 'cards_text', not both.")
+    if cards is None and cards_text is None:
+        raise ToolError("Pass the cards as 'cards' or as 'cards_text'.")
     others: list[DraftCard] = []
     base_tags: list[str] = []
     if draft_id:
         draft = a.drafts.load(draft_id)
         others, base_tags = draft.cards, draft.tags
         deck, note_type = deck or draft.deck, note_type or draft.note_type
+    if note_type in KINDS:
+        note_type = _named(await _note_type(a, note_type))
+    as_text = cards_text is not None
     if cards_text is not None:
-        items = await _parse_cards_text(a, cards_text, note_type)
-    elif cards is not None:
-        items = cards
+        items = [
+            CardIn(
+                fields=card.fields | ({"ID": card.id} if card.id else {}),
+                tags=card.tags,
+                note_type=nt.name,
+                deck=card.deck or None,
+            )
+            for card, nt in await _read_cards_text(a, cards_text, note_type)
+        ]
     else:
-        raise ToolError("Pass the cards as 'cards' or as 'cards_text'.")
+        items = [
+            c.model_copy(update={"note_type": _named(await _note_type(a, c.note_type))}) if c.note_type in KINDS else c
+            for c in cards or []
+        ]
 
     def label(i: int) -> str:
-        return f"card {i + 1}" if cards_text is not None else f"cards[{i}]"
+        return f"card {i + 1}" if as_text else f"cards[{i}]"
 
     lacking = [label(i) for i, c in enumerate(items) if not (c.deck or deck) or not (c.note_type or note_type)]
     if lacking and draft_id:
@@ -743,14 +806,18 @@ async def draft_add(
         DraftCard(
             deck=c.deck or deck or "",
             note_type=c.note_type or note_type or "",
-            fields=c.fields,
+            fields={} if as_text else c.fields,
+            text=c.fields if as_text else {},
             tags=_merge_tags(base_tags, tags or [], c.tags),
             allow_duplicate=allow_duplicate,
         )
         for c in items
     ]
-    repaired = _repair(new, newlines=cards_text is None)
-    errors, new_decks, decks = await _check(a, [(label(i), card) for i, card in enumerate(new)], others)
+    repaired = _render(new) if as_text else _repair(new)
+    labelled = [(label(i), card) for i, card in enumerate(new)]
+    errors, new_decks, decks = await _check(a, labelled, others)
+    note_types = {nt.name: nt for nt in await a.note_types.all()}
+    errors += _judge(labelled, others, note_types)[0]
     if errors:
         raise ToolError("Nothing was added. Fix these and send all cards again:\n" + "\n".join(errors))
     defaults = {
@@ -760,11 +827,10 @@ async def draft_add(
     }
     draft = await _append(a, draft_id, new, title, **defaults)
 
-    note_types = {nt.name: nt for nt in await a.note_types.all()}
-    lines = _added(draft, new, new_decks)
+    lines = _added(draft, new, new_decks) + _without_anki(a, new, note_types)
     lines += _section(REPAIRED, _repair_lines(new, repaired))
     lines += _section("Possible formatting problems, fix the real ones with draft_edit:", _warnings(new, note_types))
-    lines += _section("Possibly against the card rules:", _rule_hints(new, note_types))
+    lines += _section(RULES, _judge([(f"#{card.n}", card) for card in new], others, note_types)[1])
     lines += _section(
         "Close to cards that exist, check whether they are near-duplicates:",
         await _similar(a, new, others, note_types),
@@ -949,7 +1015,8 @@ class ReplaceIn(BaseModel):
 
 _GROUP_REF = re.compile(r"\\(\d+)|\\g<(\w+)>")
 MAX_SECONDS = 2  # for all regular expressions of a call
-NOT_FOUND = "not found (the fields are HTML: & is &amp;, < is &lt;, a line break is <br>)"
+NOT_FOUND = "not found"
+IN_HTML = " (the fields are HTML: & is &amp;, < is &lt;, a line break is <br>)"
 
 
 @contextmanager
@@ -1004,13 +1071,24 @@ def _replace(r: ReplaceIn, cards: list[DraftCard], masks: dict[str, str]) -> dic
     only = {name.strip().lower() for name in r.fields} if r.fields else None
     hits: dict[int, list[str]] = {}
     for card in cards:
-        for name, value in list(card.fields.items()):
+        written = card.text or card.fields  # a card that came as text is changed as text
+        for name, value in list(written.items()):
             if name == masks.get(card.note_type) or (only is not None and name.lower() not in only):
                 continue
-            card.fields[name], times = pattern.subn(replacement, value)
+            written[name], times = pattern.subn(replacement, value)
             if times:
                 hits.setdefault(card.n, []).extend([name] * times)
     return hits
+
+
+def _put(card: DraftCard, fields: dict[str, str], nt: NoteType | None, as_text: bool) -> None:
+    """Give a card new content for some of its fields: as text if it came as text. There an empty field is gone."""
+    if not as_text:
+        card.fields = {**card.fields, **fields}
+        return
+    named = nt.normalize(fields)[0] if nt else {}
+    named |= {name: value for name, value in fields.items() if name.strip().lower() not in map(str.lower, named)}
+    card.text = {name: value for name, value in {**card.text, **named}.items() if value.strip()}
 
 
 @tool("Change cards in a draft", DRAFT)
@@ -1060,6 +1138,7 @@ async def draft_edit(
                 touched |= set(hits)
                 times = count(sum(len(names) for names in hits.values()), "time")
                 found = f"{times} in {_numbers(list(hits))}" if hits else NOT_FOUND
+                found += IN_HTML if not hits and not all(card.text for card in among) else ""
                 empty = {folded(name) for name in r.fields or []} - {
                     folded(name) for card in among for name in card.fields
                 }
@@ -1072,12 +1151,16 @@ async def draft_edit(
             if e.remove:
                 continue
             card = work[e.card]
-            if e.note_type and e.note_type.strip().lower() != card.note_type.lower():
+            as_text = bool(card.text)
+            wanted = e.note_type.strip() if e.note_type else ""
+            if wanted in KINDS:
+                wanted = _named(await _note_type(a, wanted))
+            if wanted and wanted.lower() != card.note_type.lower():
                 if not e.fields:
                     raise ToolError(f"#{e.card}: with a new note type, send all fields under its field names.")
-                card.note_type, card.fields = e.note_type.strip(), {}
+                card.note_type, card.fields, card.text = wanted, {}, {}
             if e.fields:
-                card.fields = {**card.fields, **e.fields}
+                _put(card, e.fields, note_types.get(card.note_type), as_text)
                 sent.setdefault(e.card, set()).update(name.strip().lower() for name in e.fields)
             if e.tags is not None:
                 card.tags = _merge_tags(e.tags)
@@ -1091,12 +1174,16 @@ async def draft_edit(
         changed = [work[n] for n in sorted(touched)]
         for card in changed:
             card.error = None
+        rendered = _render(changed, only=[sent.get(card.n, set()) | replaced.get(card.n, set()) for card in changed])
         typed = _repair(changed, only=[sent.get(card.n, set()) for card in changed])
         others_fields = [replaced.get(card.n, set()) - sent.get(card.n, set()) for card in changed]
         plain = _repair(changed, newlines=False, only=others_fields)
-        repaired = [one + two for one, two in zip(typed, plain, strict=True)]
+        repaired = [one + two + three for one, two, three in zip(rendered, typed, plain, strict=True)]
         others = [card for card in draft.cards if card.n not in touched | removed]
-        errors, new_decks, _ = await _check(a, [(f"#{card.n}", card) for card in changed], others)
+        labelled = [(f"#{card.n}", card) for card in changed]
+        errors, new_decks, _ = await _check(a, labelled, others)
+        wrong, hints = _judge(labelled, others, note_types)
+        errors += wrong
         if errors:
             raise ToolError("Nothing was changed:\n" + "\n".join(errors))
         draft.cards = [work[card.n] if card.n in touched else card for card in draft.cards if card.n not in removed]
@@ -1116,7 +1203,7 @@ async def draft_edit(
     lines += _section("Replaced:", report) + _new_decks(new_decks)
     lines += _section(REPAIRED, _repair_lines(changed, repaired))
     lines += _section("Possible formatting problems:", _warnings(changed, note_types))
-    lines += _section("Possibly against the card rules:", _rule_hints(changed, note_types))
+    lines += _section(RULES, hints)
     if not changed or not echo:
         return "\n".join(lines)
     return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, changed), "Show the changed cards to the user."])
@@ -1233,6 +1320,23 @@ async def _settle(a: App, draft: Draft) -> list[str]:
     return [f"{were} had been added to Anki by the draft_commit that was cut off. {undo}"]
 
 
+async def _bring_design(a: App) -> list[str]:
+    """Put the note types of the plugin's card design into Anki, for the first cards that use them."""
+    lacking = [nt.name for nt in await a.note_types.all() if nt.designed and not nt.in_anki]
+    entry = {"kind": "styling", "by": "card_design", "styled": [], "installed": lacking, "look": a.look.choice}
+    with journaled(a, entry) as batch_id:
+        names = await install(a)
+    if not names:
+        return []
+    a.look.choose(PLUGIN)
+    note = (
+        f"New in Anki: the note types {' and '.join(names)} of the plugin's card design. The user's other note types "
+        "and cards are as they were. card_design changes the word on the button, or goes back to the user's own "
+        f"note types (batch {batch_id})."
+    )
+    return [note]
+
+
 @tool("Add draft cards to Anki", ADDS)
 async def draft_commit(
     ctx: Ctx,
@@ -1262,17 +1366,25 @@ async def draft_commit(
         settled = await _settle(a, draft)
         wanted = set(cards or numbers_before)
         selected = [card for card in draft.cards if card.n in wanted]
+        # The user may have changed the note types in Anki since the cards were checked.
+        types = {nt.name: nt for nt in await a.note_types.all(fresh=True)}
+        if a.note_types.away:
+            raise ToolError(
+                "Anki is not running here, so nothing can be added to it. deck_export writes the draft into an .apkg "
+                "file instead, which the user opens with Anki on their phone or computer. The draft stays as it is."
+            )
+        coming = sorted({nt.name for card in selected if (nt := types.get(card.note_type)) and not nt.in_anki})
         if confirm and selected:
             into = ", ".join(sorted({card.deck for card in selected}))
+            design = f"This also adds the note types {' and '.join(coming)} for the new card design. " if coming else ""
             await ask(
                 ctx,
                 "commit",
-                f"Add {count(len(selected), 'card')} from draft {draft_id} to Anki (deck {into})? "
+                f"Add {count(len(selected), 'card')} from draft {draft_id} to Anki (deck {into})? {design}"
                 "undo removes them again.",
                 about="".join(card.model_dump_json(exclude={"error"}) for card in selected),
             )
-
-        await a.note_types.all(fresh=True)  # the user may have changed them in Anki since the cards were checked
+        design_note = await _bring_design(a) if coming else []
         decks: dict[str, int] = await a.anki.invoke("deckNamesAndIds")
         images = {name for card in selected for value in card.fields.values() for name in local_images(value)}
         in_folder = sorted(name for name in images if a.images.has(name))
@@ -1355,7 +1467,7 @@ async def draft_commit(
         draft.cards = [card for card in draft.cards if card.n not in done]
         failed_cards = [card for card in selected if card.n not in done]
 
-    lines = settled
+    lines = settled + design_note
     if added:
         decks_used = ", ".join(sorted({card.deck for card in added}))
         # A draft's card is a note to Anki, and a note with several clozes or masks makes several cards.

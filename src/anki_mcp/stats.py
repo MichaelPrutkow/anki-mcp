@@ -1,4 +1,3 @@
-import re
 import time
 from dataclasses import dataclass, field
 from statistics import median
@@ -7,10 +6,11 @@ from typing import Annotated, Any
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from anki_mcp import numbering
-from anki_mcp.anki import AnkiError, no_match
+from anki_mcp import numbering, rules
+from anki_mcp.anki import AnkiError, NoteType, no_match
+from anki_mcp.cardtext import Card, to_text
 from anki_mcp.server import CREATED_TAG, READ_ONLY, App, Ctx, app, tool
-from anki_mcp.text import cloze_ords, count, prose, truncate
+from anki_mcp.text import count, truncate
 
 # prop:d is FSRS difficulty; without FSRS it matches nothing. Retrievability (prop:r) is left out on purpose:
 # it is low for every card that is overdue, however well the user knows it.
@@ -76,28 +76,13 @@ def score(s: CardStats) -> float:
     return round(0.5 * again_rate + 0.3 * min(s.lapses / 8, 1) + 0.2 * (s.difficulty or 0), 3)
 
 
-_COMMA = re.compile(r",(?!\d)")  # not the one of "1,5"
-
-
-def _reads_like_a_list(answer: str) -> bool:
-    """Whether this is "Rom, Paris, Wien": a sentence has longer parts between its commas."""
-    parts = _COMMA.split(answer)
-    return len(parts) > 2 and all(len(part.split()) <= 4 for part in parts[1:-1])
-
-
-def content_flags(fields: dict[str, str], is_cloze: bool) -> list[str]:
-    """Signs that a card asks for several things. A formula or a piece of code counts as one word, and its commas do
-    not count."""
-    values = [prose(v) for v in fields.values()]
-    flags = []
-    answer = values[1] if len(values) > 1 and not is_cloze else ""
-    if len(answer.split()) > 15:
-        flags.append("LONG_ANSWER")
-    if _reads_like_a_list(answer):
-        flags.append("LIST_LIKE")
-    if is_cloze and len(cloze_ords(fields)) > 5:
-        flags.append("MANY_CLOZES")
-    return flags
+def card_flags(fields: dict[str, str], nt: NoteType) -> list[str]:
+    """What the card rules say about a note in Anki, as short names: LONG_QUESTION, LONG_ANSWER, LIST_LIKE, YES_NO,
+    MANY_CLOZES. Its fields are read as the text they would be written as, so drafts and old notes are judged alike."""
+    if nt.kind == "io":
+        return []
+    card = Card(nt.kind, fields={name: to_text(value) for name, value in fields.items()})
+    return rules.flags(rules.check(card, list(fields), nt.kind == "cloze", strict=nt.designed))
 
 
 def _query(scope: str, rest: str) -> str:
@@ -152,7 +137,7 @@ async def _weak_cards(a: App, scope: str, window_days: int, limit: int) -> str:
     worst: dict[int, tuple[CardStats, dict[str, Any], bool]] = {}  # one card stands for its note
     for s, info in rows:
         nt = await a.note_types.of(info)
-        s.flags = content_flags(dict(numbering.in_order(info)), nt.kind == "cloze")
+        s.flags = card_flags(dict(numbering.in_order(info)), nt)
         if typical and s.median_seconds and s.median_seconds > 2 * typical:
             s.flags.append("SLOW")
         if s.card_id in leeches:
@@ -252,7 +237,8 @@ async def stats(
 
     Health: card counts, reviews per day, true retention.
     Weak notes: those the user flagged red, then by again rate, lapses and FSRS difficulty, with flags that hint
-    at the cause.
+    at the cause: LONG_QUESTION, LONG_ANSWER, LIST_LIKE, YES_NO and MANY_CLOZES from the card rules, SLOW, LEECH,
+    FLAGGED from the reviews.
     """
     a = app(ctx)
     parts = [await _health(a, scope, days)]

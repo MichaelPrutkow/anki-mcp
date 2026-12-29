@@ -28,6 +28,7 @@ from anki_mcp.collection import (
     updated,
     write_fields,
 )
+from anki_mcp.look import RESTYLE_BLOCK
 from anki_mcp.server import BATCH_PREFIX, OVERWRITES, App, Ctx, app, confirm, tool
 from anki_mcp.text import as_stored, count, strip_html, truncate
 
@@ -556,13 +557,15 @@ async def _undo_organize(ctx: Ctx, batch_id: str, entry: dict[str, Any], history
 
 async def _undo_styling(a: App, batch_id: str, entry: dict[str, Any]) -> Outcome:
     styled = entry["styled"]
-    now = await a.anki.multi([("modelStyling", {"modelName": item["note_type"]}) for item in styled])
+    design = entry.get("by") == "card_design"
+    now = await a.anki.multi([("modelStyling", {"modelName": item["note_type"]}) for item in styled]) if styled else []
     calls, restored, missing = [], [], []
     for item, styling in zip(styled, now, strict=True):
         name, current = item["note_type"], None if isinstance(styling, AnkiError) else styling["css"]
         css = item["before"]
-        if current and current != item["after"]:  # the user changed it since: take out only what math_css added
-            css = MATH_CSS_BLOCK.sub("\n", current, count=1)
+        if current and current != item["after"]:  # the user changed it since: take out only what the plugin added
+            block = RESTYLE_BLOCK if design else MATH_CSS_BLOCK
+            css = block.sub("\n", current, count=1)
         if current is None or css == current:
             missing.append(name)
         else:
@@ -571,9 +574,25 @@ async def _undo_styling(a: App, batch_id: str, entry: dict[str, Any]) -> Outcome
     results = await a.anki.multi(calls) if calls else []
     if failed := [str(result) for result in results if isinstance(result, AnkiError)]:
         raise ToolError(f"Not every styling is back as it was: {'; '.join(failed)}. Call undo again.")
-    message = f"Undid batch {batch_id}: removed the formula CSS from {', '.join(restored) or 'no note type'}."
+    if not design:
+        message = f"Undid batch {batch_id}: removed the formula CSS from {', '.join(restored) or 'no note type'}."
+        if missing:
+            message += f" Not found any more in the styling of: {', '.join(missing)}."
+        return Outcome(message)
+    parts = [f"the styling of {', '.join(restored)} is as before"] if restored else []
+    if "look" in entry and entry["look"] != a.look.choice:
+        a.look.choose(entry["look"])
+        parts.append(
+            "new cards go where they went before" if entry["look"] else "the choice of a card design is open again"
+        )
+    message = f"Undid batch {batch_id}: {', '.join(parts) or 'nothing was left of it'}."
     if missing:
-        message += f" Not found any more in the styling of: {', '.join(missing)}."
+        message += f" Changed by hand since, left as it is: {', '.join(missing)}."
+    if installed := entry.get("installed"):
+        message += (
+            f" The note types {' and '.join(installed)} stay in Anki: AnkiConnect cannot delete a note type. They "
+            "hold no cards unless some were added since, and the user can delete them under Tools > Manage Note Types."
+        )
     return Outcome(message)
 
 
@@ -592,6 +611,10 @@ def _described(batch: list[dict[str, Any]]) -> str:
         what = f"draft_commit added {_named([*created.values()], 'fields')}" if created else "draft_commit was cut off"
     elif kind == "delete":
         what = f"deleted {_named(entry['deleted'], 'fields')}"
+    elif kind == "styling" and entry.get("by") == "card_design":
+        added = f"added the note types {' and '.join(entry['installed'])}" if entry.get("installed") else ""
+        restyled = ", ".join(item["note_type"] for item in entry["styled"])
+        what = "card design: " + " and ".join(part for part in (added, restyled and f"styled {restyled}") if part)
     elif kind == "styling":
         what = f"math_css for {', '.join(item['note_type'] for item in entry['styled'])}"
     elif kind == "organize":
