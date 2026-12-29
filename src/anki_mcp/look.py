@@ -220,7 +220,8 @@ async def draft_preview(
     the back of every card and its explanation open, a page for the user to open, and a list of what does not fit
     or does not render (a formula that runs off, code that is too wide, a picture that is missing).
 
-    Look at the pictures before the user sees the cards. At most five pictures come back at once.
+    Look at the pictures before the user sees the cards. At most five pictures come back at once. The page is one
+    file that opens on any device: hand it to a user who cannot open a path of this computer.
     """
     a = app(ctx)
     if (draft_id is None) == (query is None):

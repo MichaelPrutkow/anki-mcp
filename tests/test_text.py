@@ -366,12 +366,13 @@ def test_picture_hints_skip_words_that_only_look_like_drawings() -> None:
     texts = ["Was passiert automatisch beim COMMIT?", "Was ist Kryptographie?", "Wer schrieb die Biographie?"]
     texts += ["Zeichne den B-Baum nach Einfügen von 7", "Welche Kanten hat der Graph?", "Was akzeptiert der Automat?"]
     cards = [DraftCard(n=i, deck="d", note_type="Basic", fields={"Front": t}) for i, t in enumerate(texts, 1)]
-    assert _picture_hints(cards) == ["#4 (baum)", "#5 (graph)", "#6 (automat)"]
+    assert _picture_hints(cards, cards) == ["#4 (baum)", "#5 (graph)", "#6 (automat)"]
 
 
 def test_picture_hints_skip_compounds_that_are_not_drawn() -> None:
     def hinted(text: str) -> bool:
-        return bool(_picture_hints([DraftCard(deck="d", note_type="Basic", fields={"Front": text})]))
+        card = DraftCard(deck="d", note_type="Basic", fields={"Front": text})
+        return bool(_picture_hints([card], [card]))
 
     drawn = ("Binärbaum", "Petri-Netz", "Reihenschaltung", "Zustandsautomat", "Teilgraph", "circuit")
     assert all(hinted(text) for text in drawn)

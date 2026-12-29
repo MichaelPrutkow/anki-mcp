@@ -4,12 +4,17 @@ The cards are laid out on a page with the note type's own templates and styling,
 from the user's Anki, so that formulas and margins look as they do there. A browser without a window takes the
 picture: any installed Chrome, Chromium, Edge or Brave, or else the engine that every Anki brings along. The page
 also says what does not fit: a formula that runs off, code that is too wide, a picture that is missing.
+
+The page for the user is one file that opens on every device: its pictures are inside, and so are its formulas, set
+by that browser. A picture of cards has nothing behind them, so it sits on a light and on a dark chat alike.
 """
 
 import asyncio
+import base64
 import html
 import importlib.util
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -35,6 +40,9 @@ _SECTION = re.compile(r"\{\{([#^])\s*([^{}]+?)\s*\}\}(.*?)\{\{/\s*\2\s*\}\}", re
 _VALUE = re.compile(r"\{\{([^{}#/^]+)\}\}")
 _TAG = re.compile(r"<[^>]*>")
 _HINT_SHUT = re.compile(r"<a class=hint[^>]*>.*?</a>(<div class=hint) style=\"display: none\"", re.DOTALL)
+_SCRIPT = re.compile(r"<script\b.*?</script>", re.DOTALL)
+_FONT = re.compile(r'url\("file:[^"]*/([\w-]+\.woff2?)"\)')  # how MathJax's styles name a font of its folder
+_QT = Path(__file__).with_name("qt_photo.py")
 ANKI_DEFAULT = (  # the styling of the note types Anki comes with
     ".card { font-family: arial; font-size: 20px; line-height: 1.5; text-align: center; color: black; "
     "background-color: white; }"
@@ -142,7 +150,7 @@ for (const card of document.querySelectorAll('.card')) {
   }
   for (const c of card.querySelectorAll('pre')) if (c.scrollWidth > c.clientWidth + 1) say(card, 'code is too wide');
   for (const t of card.querySelectorAll('table')) if (t.getBoundingClientRect().right > edge) say(card, 'table is too wide');
-  for (const i of card.querySelectorAll('img')) if (!i.naturalWidth) say(card, 'picture is missing: ' + i.getAttribute('src').split('/').pop());
+  for (const i of card.querySelectorAll('img')) if (!i.naturalWidth) say(card, 'picture is missing: ' + (i.dataset.name || i.getAttribute('src').split('/').pop()));
   const prose = card.cloneNode(true);
   prose.querySelectorAll('pre, code, mjx-container').forEach(e => e.remove());
   const left = WITH_MATH ? /\\\(|\\\[|\*\*|==\w|```|\{\{c\d|\}\}|[\ue000-\uf8ff]/ : /\*\*|==\w|```|\{\{c\d|[\ue000-\uf8ff]/;
@@ -155,29 +163,44 @@ document.body.dataset.report = JSON.stringify({found, height: Math.ceil(Math.max
 """
 
 
+_TAP = """<script>
+for (const a of document.querySelectorAll('a.hint'))
+  a.onclick = () => { a.style.display = 'none'; a.nextSibling.style.display = 'block'; return false; };
+</script>"""  # a hint opens when it is tapped, as in Anki
+
+
 def page(
     shown: list[tuple[str, str]],
     css: str,
     locate: Callable[[str], Path | None],
     web: Path | None,
-    columns: int = COLUMNS,
+    columns: int = 0,
     night: bool = False,
+    ground: bool = True,
 ) -> str:
-    """The page with these card sides (a name and the HTML of each). 'locate' says where a picture is, 'web' is
-    Anki's folder with MathJax and reviewer.css: without it formulas stay as they were typed."""
+    """The page with these card sides (a name and the HTML of each). 'locate' says where a picture is, and the
+    picture becomes part of the page. 'web' is Anki's folder with MathJax and reviewer.css: without it formulas
+    stay as they were typed. Without 'columns' there are as many as the window has room for, up to three. Without
+    'ground' nothing is behind the cards, for a picture that is see-through around them."""
+    inside: dict[Path, str] = {}
 
     def picture(m: re.Match[str]) -> str:
         file = locate(html.unescape(m[1]))
-        return f'<img src="{html.escape(file.resolve().as_uri() if file else m[1])}"'
+        if not file:
+            return m[0]
+        if file not in inside:
+            kind = mimetypes.guess_type(file.name)[0] or "image/png"
+            inside[file] = f"data:{kind};base64,{base64.b64encode(file.read_bytes()).decode()}"
+        return f'<img data-name="{html.escape(file.name)}" src="{inside[file]}"'
 
     cells = "".join(
         f'<div class="cell"><div class="name">{html.escape(name)}</div>'
         f'<div class="card{" nightMode" if night else ""}" data-id="{html.escape(name)}">{side}</div></div>'
         for name, side in shown
     )
-    cells = re.sub(r'<img src="([^"]*)"', picture, cells)
-    reviewer, scripts = "", ""
-    if web:
+    reviewer = (web / "css/reviewer.css").read_text(encoding="utf-8") if web else ""
+    scripts = ""
+    if web and _MATH.search(cells):  # MathJax is 1.3 MB, so only a page with formulas loads it
         mathjax = (web / "js/vendor/mathjax").resolve().as_uri()
         config = {
             "tex": {"displayMath": [["\\[", "\\]"]], "packages": {"[+]": ["noerrors", "mathtools"], "[-]": ["textmacros"]},
@@ -185,21 +208,27 @@ def page(
             "loader": {"load": ["[tex]/noerrors", "[tex]/mathtools"], "paths": {"mathjax": mathjax}},
             "options": {"enableMenu": False},
         }  # fmt: skip
-        reviewer = (web / "css/reviewer.css").read_text(encoding="utf-8")
         scripts = f'<script>MathJax = {json.dumps(config)}</script><script src="{mathjax}/tex-chtml-full.js"></script>'
-    ready = "MathJax.startup.promise" if web else "Promise.resolve()"
+    cells = re.sub(r'<img src="([^"]*)"', picture, cells)
+    ready = "MathJax.startup.promise" if scripts else "Promise.resolve()"
     checks = _CHECKS.replace("WITH_MATH", "true" if web else "false")
     css = css.replace("46vh", "330px")  # of a phone, not of this page
-    return f"""<!doctype html><meta charset="utf-8"><title>Card preview</title><style>{reviewer}{css}
-html {{ background: {"#000" if night else "#e5e5ea"}; }}
-body {{ margin: 0; padding: 12px; columns: {columns}; column-gap: 12px; }}
+    wide, narrow = 3 * PHONE + 24, 2 * PHONE + 12  # three and two cards next to each other
+    layout = f"body {{ margin: 0; padding: 12px; column-gap: 12px; columns: {columns}; }}"
+    if not columns:
+        layout = f"""body {{ margin: 0 auto; padding: 12px; column-gap: 12px; columns: 3; max-width: {wide}px; }}
+@media (max-width: {wide + 23}px) {{ body {{ columns: 2; max-width: {narrow}px; }} }}
+@media (max-width: {narrow + 23}px) {{ body {{ columns: 1; max-width: {PHONE}px; }} }}"""
+    behind = ("#000" if night else "#e5e5ea") if ground else "transparent"
+    return f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card preview</title><style>{reviewer}{css}
+html {{ background: {behind}; }}
+{layout}
 .cell {{ break-inside: avoid; padding-bottom: 12px; }}
-.cell .card {{ width: {PHONE}px; margin: 0; border-radius: 10px; }}
+.cell .card {{ width: {PHONE}px; max-width: 100%; margin: 0; border-radius: 10px; box-shadow: 0 0 0 1px rgba(128, 128, 128, .35); }}
 .cell .name {{ font: 11px/16px -apple-system, "Segoe UI", sans-serif; color: #8e8e93; padding-left: 4px; }}
 </style>{scripts}
-<body>{cells}<script>
-for (const a of document.querySelectorAll('a.hint'))
-  a.onclick = () => {{ a.style.display = 'none'; a.nextSibling.style.display = 'block'; return false; }};
+<body>{cells}{_TAP}<script>
 addEventListener('load', () => {ready}.then(() => {{ {checks} }}));
 </script></body>"""
 
@@ -282,36 +311,42 @@ def photograph(document: str, target: Path, columns: int = COLUMNS, scale: int =
     return None
 
 
-def _with_chrome(chrome: str, file: Path, target: Path, width: int, scale: int) -> list[str]:
-    common = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--allow-file-access-from-files",
-              f"--user-data-dir={file.parent}/profile", "--virtual-time-budget=20000", "--no-first-run",
-              "--proxy-server=127.0.0.1:9"]  # nothing listens there, so no card can load anything  # fmt: skip
+def _chrome(chrome: str, file: Path, *options: str) -> str:
+    """Let a Chrome without a window open the page, and return what it prints."""
+    command = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--allow-file-access-from-files",
+               f"--user-data-dir={file.parent}/profile", "--virtual-time-budget=20000", "--no-first-run",
+               "--proxy-server=127.0.0.1:9"]  # nothing listens there, so no card can load anything  # fmt: skip
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        common.append("--no-sandbox")  # Chrome refuses to run as root with it, as in a container
+        command.append("--no-sandbox")  # Chrome refuses to run as root with it, as in a container
+    done = subprocess.run(
+        [*command, *options, file.as_uri()],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    return done.stdout
 
-    def run(*options: str) -> str:
-        done = subprocess.run(
-            [*common, *options, file.as_uri()], capture_output=True, text=True, timeout=120, check=False
-        )
-        return done.stdout
 
+def _with_chrome(chrome: str, file: Path, target: Path, width: int, scale: int) -> list[str]:
     try:
-        found = re.search(r'data-report="([^"]*)"', run(f"--window-size={width},1000", "--dump-dom"))
+        found = re.search(r'data-report="([^"]*)"', _chrome(chrome, file, f"--window-size={width},1000", "--dump-dom"))
         if not found:
             return ["the page did not finish, so there is no picture"]
         report = json.loads(html.unescape(found[1]))
         size = f"--window-size={width},{report['height']}"
-        run(size, f"--force-device-scale-factor={scale}", f"--screenshot={target}")
+        see_through = "--default-background-color=00000000"  # where the page has no ground of its own
+        _chrome(chrome, file, size, f"--force-device-scale-factor={scale}", see_through, f"--screenshot={target}")
     except (OSError, subprocess.TimeoutExpired) as problem:
         return [f"the browser did not take the picture ({type(problem).__name__})"]
     return report["found"]
 
 
 def _with_qt(python: str, file: Path, target: Path, width: int) -> list[str]:
-    script = Path(__file__).with_name("qt_photo.py")
     try:
         done = subprocess.run(
-            [python, str(script), str(file), str(target), str(width)],
+            [python, str(_QT), str(file), str(target), str(width)],
             capture_output=True,
             text=True,
             timeout=120,
@@ -322,6 +357,40 @@ def _with_qt(python: str, file: Path, target: Path, width: int) -> list[str]:
     if done.returncode != 0 or not target.is_file():
         return ["Anki's browser engine did not take the picture"]
     return [line for line in done.stdout.splitlines() if line and line != "fits"]
+
+
+def typeset(document: str, web: Path) -> str | None:
+    """The page as a browser leaves it once the formulas are set, with MathJax's fonts inside and without its
+    script: one file that shows the same on every device. None if the page has no formulas or nothing on this
+    computer can set them. Then the page stays as it is, and its formulas only show on this computer."""
+    if "tex-chtml-full.js" not in document:
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        file, done = Path(folder) / "page.html", Path(folder) / "set.html"
+        file.write_text(document, encoding="utf-8")
+        try:
+            if chrome := browser():
+                text = _chrome(chrome, file, "--window-size=1173,1000", "--dump-dom")
+            elif python := _anki_python():
+                command = [python, str(_QT), str(file), str(done), "1173"]
+                subprocess.run(command, capture_output=True, timeout=120, check=False)
+                text = done.read_text(encoding="utf-8") if done.is_file() else ""
+            else:
+                return None
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    if "data-report=" not in text:  # the page did not finish
+        return None
+    fonts = {file.name: file for file in (web / "js/vendor/mathjax").rglob("*.woff*")}
+
+    def font(m: re.Match[str]) -> str:
+        if m[1] not in fonts:
+            return m[0]
+        data = base64.b64encode(fonts[m[1]].read_bytes()).decode()
+        return f'url("data:font/{fonts[m[1]].suffix[1:]};base64,{data}")'
+
+    text = _SCRIPT.sub(lambda m: m[0] if m[0] == _TAP else "", text)  # MathJax has done its work
+    return re.sub(r' data-report="[^"]*"', "", _FONT.sub(font, text), count=1)
 
 
 @dataclass
@@ -343,26 +412,37 @@ async def sheets(
     night: bool = False,
     most: int = 5,
     scale: int = 1,
+    written: Path | None = None,
 ) -> Sheets:
-    """Write the page '<name>.html' and the pictures '<name>-1.png' and so on into the folder.
+    """Write the page '<name>.html' and the pictures '<name>-1.png' and so on into the folder. In dark mode the
+    name ends in '-dark', so that both can be there.
 
     The card sides come grouped by their styling: one page can only have one. 'most' is how many pictures are
-    taken at once. Claude reads every picture, and each costs as much as two pages of text.
+    taken at once. Claude reads every picture, and each costs as much as two pages of text. 'written' is the page
+    if another call has made it, and then none is written.
     """
     folder.mkdir(parents=True, exist_ok=True)
+    name += "-dark" if night else ""
     for old in folder.glob(f"{name}-*.png"):
-        old.unlink()
+        if old.stem[len(name) + 1 :].isdigit():  # not the dark ones of the same cards
+            old.unlink()
     web = anki_web(data)
-    whole = [page(shown, css, locate, web, night=night) for css, shown in groups]
-    # One file for the user. Several stylings stand below each other, each in a frame of its own.
-    frames = "".join(
-        f'<iframe srcdoc="{html.escape(document)}" style="width:100%;height:95vh;border:0"></iframe>'
-        for document in whole
-    )
-    target = folder / f"{name}.html"
-    target.write_text(whole[0] if len(whole) == 1 else f"<!doctype html><meta charset=utf-8>{frames}", encoding="utf-8")
+    if not written:
+        whole = [page(shown, css, locate, web, night=night) for css, shown in groups]
+        if web and engine():
+            whole = [await asyncio.to_thread(typeset, document, web) or document for document in whole]
+        # One file for the user. Several stylings stand below each other, each in a frame of its own.
+        frames = "".join(
+            f'<iframe srcdoc="{html.escape(document)}" style="width:100%;height:95vh;border:0"></iframe>'
+            for document in whole
+        )
+        written = folder / f"{name}.html"
+        phone = '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        written.write_text(
+            whole[0] if len(whole) == 1 else f"<!doctype html><meta charset=utf-8>{phone}{frames}", encoding="utf-8"
+        )
     parts = [(css, shown[at : at + PER_SHEET]) for css, shown in groups for at in range(0, len(shown), PER_SHEET)]
-    out = Sheets([], target, [])
+    out = Sheets([], written, [])
     if not engine():
         out.note = (
             "No picture: this computer has neither Chrome, Chromium, Edge or Brave nor an Anki with its browser "
@@ -377,7 +457,7 @@ async def sheets(
     for number, (css, shown) in enumerate(parts[:most], start=1):
         picture = folder / f"{name}-{number}.png"
         columns = min(COLUMNS, len(shown))
-        document = page(shown, css, locate, web, columns, night)
+        document = page(shown, css, locate, web, columns, night, ground=False)
         found = await asyncio.to_thread(photograph, document, picture, columns, scale)
         out.problems += found or []
         if picture.is_file():

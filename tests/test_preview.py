@@ -1,5 +1,6 @@
 """The preview: note types rendered without Anki, and what of a card may reach the page."""
 
+import base64
 import json
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from fake_anki import MODELS, STOCK_CSS
 from PIL import Image
 
 from anki_mcp import design, preview
-from anki_mcp.preview import Shape, opened, page, render, sides
+from anki_mcp.preview import Shape, opened, page, render, sides, typeset
 from anki_mcp.safe_html import sanitize, sanitize_css
 
 pytestmark = pytest.mark.anyio
@@ -91,9 +92,9 @@ def test_sections_and_filters_of_a_users_template() -> None:
     )  # an empty field, as Anki sees it
 
 
-def test_the_page_shows_pictures_from_the_computer_only(tmp_path: Path) -> None:
+def test_pictures_from_the_computer_are_inside_the_page(tmp_path: Path) -> None:
     Image.new("RGB", (4, 4)).save(tmp_path / "heart.png")
-    shown = [("#1", '<img src="heart.png"> <img src="gone.png">')]
+    shown = [("#1", '<img src="heart.png"> <img src="heart.png"> <img src="gone.png">')]
     document = page(
         shown,
         ".card { color: red; height: 46vh; }",
@@ -101,8 +102,20 @@ def test_the_page_shows_pictures_from_the_computer_only(tmp_path: Path) -> None:
         None,
         night=True,
     )
-    assert f'<img src="{(tmp_path / "heart.png").as_uri()}">' in document and '<img src="gone.png">' in document
+    inside = base64.b64encode((tmp_path / "heart.png").read_bytes()).decode()
+    assert document.count(f'<img data-name="heart.png" src="data:image/png;base64,{inside}">') == 2
+    assert '<img src="gone.png">' in document and str(tmp_path) not in document  # no path of this computer
     assert 'class="card nightMode" data-id="#1"' in document and "330px" in document and "MathJax" not in document
+
+
+def test_the_page_fits_a_phone_and_a_picture_has_nothing_behind_the_cards() -> None:
+    for_the_user = page([("#1", "x")], "", lambda _: None, None)
+    assert "width=device-width" in for_the_user and "html { background: #e5e5ea; }" in for_the_user
+    assert "columns: 3; max-width: 1149px" in for_the_user and "(max-width: 785px) { body { columns: 1;" in for_the_user
+    assert "html { background: #000; }" in page([("#1", "x")], "", lambda _: None, None, night=True)
+    for_a_picture = page([("#1", "x")], "", lambda _: None, None, 2, night=True, ground=False)
+    assert "html { background: transparent; }" in for_a_picture and "columns: 2; }" in for_a_picture
+    assert "@media" not in for_a_picture
 
 
 def test_mathjax_comes_from_the_folder_of_an_anki(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,6 +131,8 @@ def test_mathjax_comes_from_the_folder_of_an_anki(tmp_path: Path, monkeypatch: p
         ".cloze { font-weight: bold; }" in document
         and f"{web.as_uri()}/js/vendor/mathjax/tex-chtml-full.js" in document
     )
+    plain = page([("#1", "no formula")], "", lambda _: None, web)  # a page without formulas does not load it
+    assert ".cloze { font-weight: bold; }" in plain and "tex-chtml-full.js" not in plain
     # without an Anki on the computer: what a cloud session put into the plugin's folder
     monkeypatch.setenv("ANKI_WEB", str(tmp_path / "nowhere"))
     monkeypatch.setattr(preview.importlib.util, "find_spec", lambda name: None)
@@ -125,6 +140,72 @@ def test_mathjax_comes_from_the_folder_of_an_anki(tmp_path: Path, monkeypatch: p
     assert preview.anki_web(tmp_path / "data") is None
     web.rename(tmp_path / "anki-web")
     assert preview.anki_web(tmp_path) == tmp_path / "anki-web"
+
+
+def test_a_page_with_formulas_is_set_once_and_needs_nothing_else(tmp_path: Path, monkeypatch) -> None:
+    web = tmp_path / "web"
+    fonts = web / "js/vendor/mathjax/output/chtml/fonts/woff-v2"
+    fonts.mkdir(parents=True)
+    (web / "js/vendor/mathjax/tex-chtml-full.js").write_text("// MathJax")
+    (web / "css").mkdir()
+    (web / "css/reviewer.css").write_text("")
+    (fonts / "MathJax_Main-Regular.woff").write_bytes(b"main")
+    document = page([("#1", r"\(x\)")], "", lambda _: None, web)
+    opened_by = []
+
+    def chrome(browser: str, file: Path, *options: str) -> str:
+        """What Chrome prints: the page with the formula set, MathJax's styles, and every script still there."""
+        opened_by.append((browser, file.read_text(encoding="utf-8"), options))
+        there = f"{web.as_uri()}/js/vendor/mathjax/output/chtml/fonts/woff-v2"
+        styles = (
+            f'<style id="MJX-CHTML-styles">@font-face {{ font-family: MJXTEX; src: url("{there}/MathJax_Main-Regular.woff") '
+            f'format("woff"); }} @font-face {{ font-family: MJXNONE; src: url("{there}/gone.woff") format("woff"); }}</style>'
+        )
+        set_page = document.replace(r"\(x\)", "<mjx-container>x</mjx-container>").replace(
+            "</style>", "</style>" + styles, 1
+        )
+        return set_page.replace("<body>", '<body data-report="{&quot;found&quot;:[],&quot;height&quot;:40}">')
+
+    monkeypatch.setattr(preview, "browser", lambda: "/a/chrome")
+    monkeypatch.setattr(preview, "_chrome", chrome)
+    done = typeset(document, web)
+    assert done and opened_by[0][0] == "/a/chrome" and opened_by[0][1] == document and "--dump-dom" in opened_by[0][2]
+    assert "<mjx-container>x</mjx-container>" in done and "data-report" not in done
+    assert f'src: url("data:font/woff;base64,{base64.b64encode(b"main").decode()}")' in done
+    assert "tex-chtml-full.js" not in done and "MathJax =" not in done and done.count("<script") == 1
+    assert "a.hint" in done  # what opens a hint is all that is left of the scripts
+    assert done.count("file:") == 1 and "gone.woff" in done  # a font that is not there keeps its name
+    # nothing to set, a page that did not finish, no browser at all
+    assert typeset(page([("#1", "plain")], "", lambda _: None, web), web) is None and len(opened_by) == 1
+    monkeypatch.setattr(preview, "_chrome", lambda browser, file, *options: document)
+    assert typeset(document, web) is None
+    monkeypatch.setattr(preview, "browser", lambda: None)
+    monkeypatch.setattr(preview, "_anki_python", lambda: None)
+    assert typeset(document, web) is None
+
+
+@pytest.mark.skipif(
+    not (preview.engine() and preview.anki_web(Path.home() / ".anki-mcp")),
+    reason="needs a browser and an Anki's MathJax",
+)
+async def test_a_browser_sets_the_formulas_into_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(preview, "typeset", typeset)  # the real one
+    Image.new("RGB", (40, 30), "red").save(tmp_path / "dot.png")
+    shape = Shape.of_design(design.NOTE_TYPES["basic"])
+    fields = {
+        "Front": r'Why is \(x^2\) never negative? <img src="dot.png">',
+        "Back": r"<b>A square.</b> \[x \cdot x \ge 0\]",
+    }
+    shown = sides("#1", shape, {name: fields.get(name, "") for name in shape.fields})
+    made = await preview.sheets(
+        [(design.styling(), shown)], lambda name: tmp_path / name, tmp_path, "cards", Path.home() / ".anki-mcp"
+    )
+    written = made.page.read_text(encoding="utf-8")
+    assert made.problems == [] and written.count("<mjx-container") == 2 and "data:font/woff;base64," in written
+    assert "file:" not in written and "tex-chtml-full.js" not in written and str(tmp_path) not in written
+    assert 'data-name="dot.png" src="data:image/png;base64,' in written and written.count("<script") == 1
+    with Image.open(made.pictures[0][0]) as sheet:
+        assert sheet.convert("RGBA").getpixel((1, 1))[3] == 0
 
 
 async def test_many_cards_come_twelve_sides_a_picture_and_five_pictures_a_call(
@@ -148,3 +229,14 @@ async def test_many_cards_come_twelve_sides_a_picture_and_five_pictures_a_call(
     assert sorted(p.name for p in tmp_path.glob("cards-*.png")) == [
         "cards-1.png"
     ]  # pictures of the run before are gone
+    # dark mode has files of its own, and a page that is there is not written again
+    (tmp_path / "cards-dark-7.png").write_bytes(b"old")
+    dark = await preview.sheets([("", shown[:3])], lambda _: None, tmp_path, "cards", tmp_path, night=True)
+    assert dark.page == tmp_path / "cards-dark.html" and "nightMode" in dark.page.read_text()
+    assert sorted(p.name for p in tmp_path.glob("cards-*.png")) == ["cards-1.png", "cards-dark-1.png"]
+    await preview.sheets([("", shown[:3])], lambda _: None, tmp_path, "cards", tmp_path)
+    assert (tmp_path / "cards-dark-1.png").is_file()  # the light run leaves the dark pictures
+    other = await preview.sheets(
+        [("", shown[:3])], lambda _: None, tmp_path, "shown", tmp_path, written=tmp_path / "cards.html"
+    )
+    assert other.page == tmp_path / "cards.html" and not (tmp_path / "shown.html").exists()

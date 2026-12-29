@@ -465,9 +465,9 @@ async def deck_check(
     other, and compare them with Anki: which cards are new, changed in a file, changed by the user in Anki, deleted
     there or gone from the files. Changes nothing, neither in Anki nor in the files.
 
-    Also writes a page with all cards for the user to open. Errors have to be fixed in the files first; deck_apply
-    brings the rest into Anki once the user has seen the numbers. Without Anki it still checks the cards, and
-    deck_export packs them into a file.
+    Also writes a page with all cards for the user, one file that opens on any device. Errors have to be fixed in
+    the files first; deck_apply brings the rest into Anki once the user has seen the numbers. Without Anki it still
+    checks the cards, and deck_export packs them into a file.
     """
     a = app(ctx)
     checked = await _check(a, path, deck)
@@ -495,13 +495,14 @@ async def deck_check(
     if not preview_cards:
         return ["\n".join([*lines, page])]
     shown = _chosen(checked, preview_cards)
-    made = await preview.sheets(await _sides(a, shown), locate, folder, f"{name}-shown", a.data, night)
+    made = await preview.sheets(
+        await _sides(a, shown), locate, folder, f"{name}-shown", a.data, night, written=whole.page
+    )
     on_pictures = {label.split(" ")[0] for _, labels in made.pictures for label in labels}
     rest = [_label(card) for card in shown if _label(card) not in on_pictures]
     made.note = re.sub(r" ?Not on a picture yet.*$", "", made.note)
     if rest and made.pictures:
         made.note += f" Not on a picture yet: preview_cards=['{rest[0]}:{rest[-1]}'] shows the next ones."
-    made.page = whole.page
     return _answer(made, ["\n".join(lines), f"{count(len(shown) - len(rest), 'card')} as on a phone, 375 px wide."])
 
 

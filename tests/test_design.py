@@ -444,17 +444,26 @@ async def test_a_draft_is_shown_as_pictures_with_a_page_for_the_user(
     result = await client.call_tool("draft_preview", {"draft_id": draft, "night": True})
     text = texts(result)
     assert "2 cards as on a phone, 375 px wide, dark mode." in text and "Everything renders and fits" in text
-    assert pictures(result) == 1 and f"cards-{draft}-1.png: #1, #2 c1 front, #2 c1, #2 c2 front, #2 c2" in text
+    assert pictures(result) == 1 and f"cards-{draft}-dark-1.png: #1, #2 c1 front, #2 c1, #2 c2 front, #2 c2" in text
     [page] = camera
     assert 'class="card nightMode"' in page and "<b>Both read 0 before either writes.</b>" in page
     assert '<span class="cloze" data-ordinal="1">[...]</span>' in page  # the front of the first gap
-    written = tmp_path / "Pictures" / "Anki MCP" / "previews" / f"cards-{draft}.html"
+    assert "background: transparent" in page  # nothing behind the cards on a picture
+    previews = tmp_path / "Pictures" / "Anki MCP" / "previews"
+    written = previews / f"cards-{draft}-dark.html"
     assert (
         f"For the user, all cards on one page: {written}" in text
         and "The second write overwrites" in written.read_text()
+        and "background: #000" in written.read_text()
     )
 
     only = await client.call_tool("draft_preview", {"draft_id": draft, "cards": [1]})
+    assert sorted(file.name for file in previews.iterdir()) == [  # light and dark next to each other
+        f"cards-{draft}-1.png",
+        f"cards-{draft}-dark-1.png",
+        f"cards-{draft}-dark.html",
+        f"cards-{draft}.html",
+    ]
     assert "1 card as on a phone" in texts(only) and "no card #9" in await fails(
         client, "draft_preview", draft_id=draft, cards=[9]
     )
@@ -515,3 +524,5 @@ async def test_the_example_cards_fit_on_a_phone(tmp_path: Path) -> None:
     assert len(made.pictures) == 2 and json.dumps([names for _, names in made.pictures]).count("01-") == len(shown)
     with Image.open(made.pictures[0][0]) as sheet:
         assert sheet.width == (preview.PHONE + 12) * 3 + 12 and sheet.height > 800
+        assert sheet.convert("RGBA").getpixel((1, 1))[3] == 0  # see-through around the cards
+        assert sheet.convert("RGBA").getpixel((100, 100)) == (255, 255, 255, 255)  # and white on a card

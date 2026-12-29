@@ -56,6 +56,12 @@ def no_anki(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ANKI_CONNECT_URL", "http://anki.example:8765")  # not this computer: nothing to start
 
 
+@pytest.fixture(autouse=True)
+def formulas_as_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a browser to set the formulas of the page, unless it puts preview.typeset back."""
+    monkeypatch.setattr(preview, "typeset", lambda document, web: None)
+
+
 @pytest.fixture
 def camera(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Takes the pictures of the preview without a browser. Holds the pages it was shown."""

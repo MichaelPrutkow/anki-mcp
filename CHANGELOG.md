@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.0.1 (unreleased)
+
+- The page with all cards is one file that opens on every device. Its pictures are inside, and its formulas
+  are set once by the browser that takes the pictures. Before, it only opened on the computer it was written
+  on, so a cloud session had nothing to hand over. On a phone it shows one card below the other.
+- The pictures of `draft_preview` and `deck_check` have nothing behind the cards any more, so they sit on a
+  light and on a dark chat alike. Dark mode writes files of its own (`cards-…-dark.html`,
+  `cards-…-dark-1.png`) and no longer replaces the light ones.
+- `python3 server.py help <tool>` also lists the fields of the objects in a list, such as `edits` and
+  `replace` of `draft_edit` or `masks` of `draft_add_occlusion`.
+- The hint about cards without a picture names the topic of a draft once instead of every card, and leaves
+  out what another card of the draft already shows as a picture.
+
 ## 4.0.0 (2026-12-29)
 
 The card design

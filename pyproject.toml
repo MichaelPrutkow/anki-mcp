@@ -1,6 +1,6 @@
 [project]
 name = "anki-mcp"
-version = "4.0.0"
+version = "4.0.1"
 description = "MCP server and Claude plugin that writes and fixes Anki cards, with pictures and image occlusion"
 readme = "README.md"
 license = "MIT"

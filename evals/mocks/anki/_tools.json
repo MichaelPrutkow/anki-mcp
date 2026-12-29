@@ -523,7 +523,7 @@
   {
    "name": "draft_preview",
    "title": "Show cards as pictures",
-   "description": "Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with\nthe back of every card and its explanation open, a page for the user to open, and a list of what does not fit\nor does not render (a formula that runs off, code that is too wide, a picture that is missing).\n\nLook at the pictures before the user sees the cards. At most five pictures come back at once.",
+   "description": "Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with\nthe back of every card and its explanation open, a page for the user to open, and a list of what does not fit\nor does not render (a formula that runs off, code that is too wide, a picture that is missing).\n\nLook at the pictures before the user sees the cards. At most five pictures come back at once. The page is one\nfile that opens on any device: hand it to a user who cannot open a path of this computer.",
    "inputSchema": {
     "properties": {
      "draft_id": {
@@ -1264,7 +1264,7 @@
   {
    "name": "deck_check",
    "title": "Check a deck kept in card files",
-   "description": "Read a deck that is kept in card files, check every card against the card rules and the cards against each\nother, and compare them with Anki: which cards are new, changed in a file, changed by the user in Anki, deleted\nthere or gone from the files. Changes nothing, neither in Anki nor in the files.\n\nAlso writes a page with all cards for the user to open. Errors have to be fixed in the files first; deck_apply\nbrings the rest into Anki once the user has seen the numbers. Without Anki it still checks the cards, and\ndeck_export packs them into a file.",
+   "description": "Read a deck that is kept in card files, check every card against the card rules and the cards against each\nother, and compare them with Anki: which cards are new, changed in a file, changed by the user in Anki, deleted\nthere or gone from the files. Changes nothing, neither in Anki nor in the files.\n\nAlso writes a page with all cards for the user, one file that opens on any device. Errors have to be fixed in\nthe files first; deck_apply brings the rest into Anki once the user has seen the numbers. Without Anki it still\nchecks the cards, and deck_export packs them into a file.",
    "inputSchema": {
     "properties": {
      "path": {

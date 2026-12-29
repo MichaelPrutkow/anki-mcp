@@ -183,6 +183,19 @@ async def test_cards_about_drawn_topics_get_a_picture_hint(client: Client) -> No
     assert "usually drawn" not in text
 
 
+async def test_the_picture_hint_names_the_topic_of_a_draft_once(client: Client, tmp_path: Path) -> None:
+    heaps = [{"fields": {"Front": f"What does a heap do in case {n}?", "Back": "It sifts."}} for n in range(6)]
+    text = await call(client, "draft_add", cards=heaps, deck="Math", note_type="Basic")
+    assert "usually drawn, without a picture: 6 cards (heap)." in text
+    # once a card of the draft shows a heap, the others are not asked for one each
+    Image.new("RGB", (300, 200), "white").save(tmp_path / "heap.png")
+    await call(client, "stage_image", source=str(tmp_path / "heap.png"), name="heap")
+    drawn = {"fields": {"Front": 'Which value leaves this heap first?<br><img src="heap.png">', "Back": "The root."}}
+    tree = {"fields": {"Front": "When is a search tree balanced?", "Back": "When its height is logarithmic."}}
+    text = await call(client, "draft_add", cards=[drawn, *heaps, tree], deck="Math", note_type="Basic")
+    assert "usually drawn, without a picture: #8 (tree)." in text
+
+
 async def test_failed_card_stays_in_draft(client: Client, anki: FakeAnki, monkeypatch: pytest.MonkeyPatch) -> None:
     text = await call(
         client, "draft_add", cards=[BASIC, {"fields": {"Front": "other", "Back": "b"}}], deck="Math", note_type="Basic"

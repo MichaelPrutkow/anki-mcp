@@ -19,6 +19,11 @@ def test_the_tools_are_listed_and_described(anki: FakeAnki, capsys: pytest.Captu
     told = capsys.readouterr().out
     assert "Parameters:" in told and "  to (string, required): What to write" in told
     assert '  format (string, one of apkg, text, default "apkg")' in told
+    assert cli.run(["help", "draft_edit"]) == 0  # what a list holds is described too
+    told = capsys.readouterr().out
+    assert "  replace (array, default null): Find and replace across the draft" in told
+    assert "    each of them has:\n      find (string, required): Text to find" in told
+    assert "      remove (boolean, default false): Remove the card from the draft" in told
 
 
 def test_a_call_prints_what_the_tool_answers(

@@ -21,15 +21,21 @@ from typing import Any
 USAGE = (__doc__ or "").split("\n\n")[1]
 
 
-def _parameters(schema: dict[str, Any]) -> list[str]:
+def _parameters(schema: dict[str, Any], indent: str = "  ") -> list[str]:
+    """A line for each parameter. Where one is a list of objects, or an object, its fields follow a step further in."""
     required = set(schema.get("required", []))
     lines = []
     for name, about in schema.get("properties", {}).items():
-        kinds = [about.get("type")] if "type" in about else [one.get("type") for one in about.get("anyOf", [])]
-        kind = " or ".join(str(k) for k in kinds if k and k != "null") or "any"
+        shapes = [about] if "type" in about else about.get("anyOf", [])
+        kind = " or ".join(str(one["type"]) for one in shapes if one.get("type") not in (None, "null")) or "any"
         choices = f", one of {', '.join(map(str, about['enum']))}" if "enum" in about else ""
         need = "required" if name in required else f"default {json.dumps(about.get('default'))}"
-        lines.append(f"  {name} ({kind}{choices}, {need}): {about.get('description', '')}".rstrip(": "))
+        lines.append(f"{indent}{name} ({kind}{choices}, {need}): {about.get('description', '')}".rstrip(": "))
+        for one in shapes:
+            inner = one.get("items", one)
+            if inner.get("properties"):
+                lines.append(f"{indent}  {'each of them' if 'items' in one else 'it'} has:")
+                lines += _parameters(inner, indent + "    ")
     return lines
 
 

@@ -107,7 +107,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/server.py" call draft_add '{"deck": "Biology", "c
 
 `tools` in place of `call ...` lists them, `help draft_add` describes one, and long arguments can come from a file: `call draft_add < arguments.json`. A picture comes back as a file to read. If the path above was not filled in, `server.py` is in the plugin's folder under `~/.claude/plugins`. With neither tools nor a shell, follow step 1 of the `check-setup` skill.
 
-Without Anki the cards are written, checked and previewed as always, and only `draft_commit` and `deck_apply` cannot work. Once the user has approved the cards, call `deck_export` with the draft or the card files and give them the `.apkg` file. Tell them in two sentences to open it on their phone or computer and to choose Anki. A later file from the same card files updates the cards and keeps their progress, so for more than a handful of cards write card files as `big-decks.md` describes, and keep them.
+Without Anki the cards are written, checked and previewed as always, and only `draft_commit` and `deck_apply` cannot work. The preview page is one file that opens on any device: where the user cannot open a path of this computer, give them the file. Once the user has approved the cards, call `deck_export` with the draft or the card files and give them the `.apkg` file. Tell them in two sentences to open it on their phone or computer and to choose Anki. A later file from the same card files updates the cards and keeps their progress, so for more than a handful of cards write card files as `big-decks.md` describes, and keep them.
 
 ## The text format
 

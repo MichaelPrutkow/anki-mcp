@@ -566,14 +566,28 @@ _DRAWN = re.compile(
 )
 
 
-def _picture_hints(cards: list[DraftCard]) -> list[str]:
-    """Text cards about something usually drawn. Claude rarely thinks of pictures unless reminded on the spot."""
-    hints = []
-    for card in cards:
+def _picture_hints(new: list[DraftCard], draft: list[DraftCard]) -> list[str]:
+    """Text cards about something usually drawn, by the word that says so. Claude rarely thinks of pictures unless
+    reminded on the spot. A word that a card with a picture also has is drawn in this draft, so it is left out,
+    and a word in more than three cards is the topic of the draft: it is named once, not card by card."""
+
+    def words(card: DraftCard) -> tuple[bool, list[str]]:
         text = " ".join(card.fields.values())
-        if "<img" not in text and (match := _DRAWN.search(strip_html(text))):
-            hints.append(f"#{card.n} ({match[0].lower()})")
-    return hints
+        return "<img" in text, [match[0].lower() for match in _DRAWN.finditer(strip_html(text))]
+
+    drawn: set[str] = set()
+    for card in draft:
+        pictured, found = words(card)
+        drawn.update(found if pictured else [])
+    hints: dict[str, list[str]] = {}
+    for card in new:
+        pictured, found = words(card)
+        if found and not pictured and drawn.isdisjoint(found):
+            hints.setdefault(found[0], []).append(f"#{card.n}")
+    return [
+        f"{', '.join(cards) if len(cards) <= 3 else count(len(cards), 'card')} ({word})"
+        for word, cards in hints.items()
+    ]
 
 
 def _section(title: str, items: list[str]) -> list[str]:
@@ -830,7 +844,7 @@ async def draft_add(
         "Close to cards that exist, check whether they are near-duplicates:",
         await _similar(a, new, others, note_types),
     )
-    hints = _picture_hints(new)
+    hints = _picture_hints(new, draft.cards)
     if hints:
         lines.append(
             "Cards about something usually drawn, without a picture: " + ", ".join(hints) + ". If the exam shows it "
