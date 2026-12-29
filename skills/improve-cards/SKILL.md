@@ -36,7 +36,7 @@ Cards created by this plugin have the tag `mcp::created`, and each commit adds `
 
 A malformed query fails and says why. No hits means that nothing matches: check the spelling and the quotes around names with spaces first.
 
-The result shows the newest 20 matches, each with its deck and its fields as shortened plain text. When it ends with `More with offset=20`, call again with that `offset` to read on. `html=true` shows the fields in full as Anki stores them, with pictures, lists and bold: read a note this way before you rewrite one of its fields.
+The result shows the newest 20 matches, each with its deck and its fields as shortened plain text. When it ends with `More with offset=20`, call again with that `offset` to read on. `text=true` shows each note in full, in the notation you write cards in: read a note this way before you change it.
 
 ## Card numbers
 
@@ -53,7 +53,7 @@ Some users have numbers on their cards. "Biology 37" is the note `"deck:Biology"
 
 1. If the user also studies on a phone, offer to call `sync` first, so that those reviews count. If it fails, go on without it.
 2. Call `stats`, with `scope` set to the deck the user cares about (for example `deck:"Analysis 2"`).
-3. For each weak note, read its fields (`search_notes` with `nid:<id>` and `html=true`) and pick the most likely cause:
+3. For each weak note, read its fields (`search_notes` with `nid:<id>` and `text=true`) and pick the most likely cause:
 
 | Signal | Likely cause | Fix |
 | --- | --- | --- |
@@ -72,12 +72,20 @@ Some users have numbers on their cards. "Biology 37" is the note `"deck:Biology"
 ## Changing cards
 
 - `update_notes` changes fields and keeps the review history. Prefer it to deleting and adding a new card.
-- Send only the fields that change, each with its full new content. Start from what `search_notes` shows with `html=true`: the shortened text leaves pictures and formatting out, and they would be lost. Like `draft_add`, it repairs LaTeX that lost a backslash in JSON and lists formatting problems.
+- Read the note with `search_notes` and `text=true`, then send its `##` line and only the fields that change as `notes_text`, each with its full new content:
+
+  ```
+  ## basic | nid: 1712345678901
+  Back: **Both read 0 before either writes.** `n += 1` is three steps: read, add, write.
+  ```
+
+  The shortened text of a plain search leaves pictures and formatting out, and they would be lost. A field that is not named stays as it is. Like `draft_add`, it repairs LaTeX, lists formatting problems and says what the card rules make of the new text.
+- When `search_notes` says that a card's text cannot hold all the formatting of a field (a colour, a link), changing that field as text drops it. If it has to stay, read the note with `html=true` and send that field as HTML in `updates`. `updates` with an empty string is also how a field is emptied.
 - Keep every cloze number of a cloze note unless you split it. A number that disappears leaves an empty card behind, which only the user can remove in Anki (Tools > Empty Cards), and `update_notes` warns about it: put the number back unless the user wanted that card gone.
 - Notes without the tag `mcp::created` were written by the user, and `update_notes` needs `force=true` for them. Their client then also asks them in a dialog; if they decline there, nothing was changed.
   - If the user asked you to fix this particular note ("in my card on eigenvalues the sign is wrong, fix it"), that request is their OK: change it with `force=true` right away. In the report, show the new text, say that it was their own note, and give the batch id for `undo`.
   - Changes you come up with yourself, for example after `stats` or during a cleanup, need the user's OK first: propose them and wait, as in "Finding the cards that do not work".
-- The formatting rules of the `create-cards` skill apply to every field you write.
+- The card rules and the notation of the `create-cards` skill apply to every field you write.
 - To add a picture to an existing card, make it with the tools from the `visuals` skill and add its `<img>` tag to the field's HTML, usually after a `<br>` at the end.
 
 ## Bringing old cards up to date

@@ -23,6 +23,14 @@ If the call sets `html` to true, give every matching note in full instead, each 
 Front: <the whole field>
 Back: <the whole field>
 
+If the call sets `text` to true, give every matching note in full as card text instead, each after an empty line. Card text is the same content with every formula between dollar signs, `$...$` where the lines above have `\(...\)`:
+
+<number> notes for '<query from the call>', showing the newest <number>, all in deck Math::Analysis:
+
+## Basic | nid: <id> | tags: analysis
+Front: <the whole field, formulas between dollar signs>
+Back: <the whole field, formulas between dollar signs>
+
 If no note matches, answer exactly:
 
 No notes match '<query from the call>'.

@@ -26,6 +26,9 @@ Cards
 - The `create-cards` skill is new: a short answer first and one sentence with the reason, questions about
   reasons, consequences and mistakes instead of terms, one card per item of a list, few gaps. From about
   30 cards on you see ten first.
+- Cards that are in Anki are read and changed in the same text: `search_notes` with `text` shows a note as
+  it would be written, and `update_notes` takes the fields that change as `notes_text`. It says what the
+  card rules make of the new text.
 
 Big decks, files and working without Anki
 

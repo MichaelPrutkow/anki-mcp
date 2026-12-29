@@ -15,10 +15,12 @@ from uuid import uuid4
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from anki_mcp import numbering
+from anki_mcp import numbering, rules
 from anki_mcp.anki import (
+    DESIGN_IDS,
     AnkiError,
     AnkiTimeout,
+    NoteType,
     canonical_deck,
     canonical_tag,
     deck_query,
@@ -26,6 +28,8 @@ from anki_mcp.anki import (
     no_match,
     similar_decks,
 )
+from anki_mcp.cardtext import PLUGIN_FIELDS, Card, blocks, body, faithful, same_look, to_text, write_card
+from anki_mcp.cardtext import head as read_head
 from anki_mcp.images import dot_command, in_media, local_images, replace_images, upload_images
 from anki_mcp.server import (
     BATCH_PREFIX,
@@ -50,6 +54,8 @@ from anki_mcp.text import (
     count,
     lint,
     prepare,
+    render,
+    strip_html,
     to_markdown,
     truncate,
 )
@@ -341,16 +347,26 @@ async def search_notes(
     html: Annotated[
         bool,
         Field(
-            description="Show the fields in full, as the HTML that Anki stores. Read a note like this before "
-            "update_notes rewrites one of its fields: without it, pictures and formatting are not shown"
+            description="Show the fields in full, as the HTML that Anki stores: for a field whose formatting a "
+            "card's text cannot hold, which text=true names"
+        ),
+    ] = False,
+    text: Annotated[
+        bool,
+        Field(
+            description="Show the fields in full, as card text: what update_notes takes as notes_text. Read a note "
+            "like this before changing it: the one line per note leaves pictures and formatting out"
         ),
     ] = False,
 ) -> str:
-    """Find notes with Anki's search syntax. One line per note, newest first. export_notes writes them to a file.
+    """Find notes with Anki's search syntax. One line per note, newest first; text=true shows them in full, the way
+    update_notes takes them. export_notes writes them to a file.
 
     A card number shows as #37 after the note type. Find that card with '"deck:Name" ">#37<"'.
     """
     a = app(ctx)
+    if html and text:
+        raise ToolError("Pass text=true or html=true, not both.")
     ids = sorted(await a.anki.invoke("findNotes", query=query), reverse=True)
     if not ids:
         return await no_match(a.anki, "notes", query)
@@ -365,8 +381,19 @@ async def search_notes(
     one_deck = next(iter(decks.values())) if len(set(decks.values())) == 1 and len(decks) == len(infos) else None
     wanted = {f.strip().lower() for f in fields or []}
     notes: list[str] = []
+    partly: list[str] = []  # notes with a field that card text cannot hold in full
     length = 0
     for info in infos:
+        if text:
+            deck = "" if one_deck else decks.get(info["noteId"], "")
+            note, lossy = await _as_card_text(a, info, deck, wanted)
+            if notes and length + len(note) > MAX_HTML:
+                break
+            if lossy:
+                partly.append(f"{info['noteId']} {', '.join(lossy)}")
+            length += len(note)
+            notes.append("\n" + note)
+            continue
         named = numbering.in_order(info) if html else numbering.shown(info)
         content = [(name, value) for name, value in named if value and (not wanted or name.lower() in wanted)]
         number = f"#{found[1]} " if (found := numbering.find(info)) else ""
@@ -391,8 +418,31 @@ async def search_notes(
         lines.append(f"No field called {', '.join(unknown)} in these notes. They have: {', '.join(known.values())}.")
     lines += notes
     if seen < len(ids):
-        lines += ["", f"More with offset={seen}."] if html else [f"More with offset={seen}."]
+        lines += ["", f"More with offset={seen}."] if html or text else [f"More with offset={seen}."]
+    if partly:
+        lines += ["", HELD_BACK, *partly]
     return "\n".join(lines)
+
+
+HELD_BACK = (
+    "A card's text cannot hold all the formatting of these fields (a colour, a size, a link). Changing one of them "
+    "with notes_text drops it: read the note with html=true and send that field in 'updates' if it has to stay:"
+)
+_NUMBER = re.compile(r"[\w.-]{1,20}")
+
+
+async def _as_card_text(a: App, info: dict[str, Any], deck: str, wanted: set[str]) -> tuple[str, list[str]]:
+    """A note as the card text update_notes takes, and its fields whose formatting that text cannot hold."""
+    nt = await a.note_types.of(info)
+    masks = (nt.io_fields or {}).get("occlusion")  # the masks of an image occlusion note are not text
+    values = {name: value for name, value in numbering.in_order(info) if name in nt.written and name != masks}
+    number = strip_html(info["fields"]["ID"]["value"]).strip() if nt.designed and "ID" in info["fields"] else ""
+    card = Card(DESIGN_IDS.get(nt.id, nt.name), deck=deck, nid=info["noteId"])
+    card.id = number if _NUMBER.fullmatch(number) else ""
+    card.tags = [tag for tag in info["tags"] if not tag.startswith(BATCH_PREFIX)]
+    shown = {name: value for name, value in values.items() if value.strip() and (not wanted or name.lower() in wanted)}
+    card.fields = {name: to_text(value) for name, value in shown.items()}
+    return write_card(card, nt.written), [name for name, value in shown.items() if not faithful(value)]
 
 
 def _export_path(given: str) -> Path:
@@ -461,6 +511,60 @@ class UpdateIn(BaseModel):
     fields: dict[str, str] = Field(description="Only the fields that change, with their full new content (HTML)")
 
 
+MAX_UPDATES = 50
+NOTES_TEXT = (
+    "The notes as card text, the way search_notes(text=true) shows them. Each note starts with its line "
+    "'## basic | nid: <note id>' ('## <note id>' is enough), then only the fields that change, as 'Field: content' "
+    "lines with their full new content. A field is light Markdown: **bold**, ==marked==, `code`, ``` blocks with "
+    "the language, $formula$ and $$formula$$, | tables |, '- ' lists, ![](picture.png), {{c1::gaps}}. LaTeX needs "
+    "no doubled backslashes"
+)
+
+
+class Written(NamedTuple):
+    """A note of a notes_text. Which of its lines are fields depends on the note type the note has in Anki."""
+
+    note_id: int
+    card: Card  # what its '##' line says
+    lines: list[tuple[int, str]]
+
+
+def _notes_of(text: str) -> list[Written]:
+    """The notes of a notes_text, each named by the id in its '##' line."""
+    found, problems = blocks(text)
+    written = []
+    for number, top, lines in found:
+        card, _ = read_head(top)  # the line may name the note type, the deck and the tags as search_notes shows them
+        if note_id := card.nid or (int(card.kind) if card.kind.isdigit() else 0):
+            written.append(Written(note_id, card, lines))
+        else:
+            problems.append(
+                f"line {number}: '##{top}' names no note. Write '## basic | nid: <note id>', as search_notes with "
+                "text=true shows it"
+            )
+    if problems:
+        raise ToolError("Nothing was changed. Fix these in notes_text and send it again:\n" + "\n".join(problems))
+    if len(written) > MAX_UPDATES:
+        raise ToolError(
+            f"Nothing was changed: notes_text has {len(written)} notes and one call takes {MAX_UPDATES}. Send the "
+            "rest in another call. A whole deck is better changed as card files: deck_export writes them, deck_apply "
+            "brings the changes in."
+        )
+    return written
+
+
+def _rule_findings(nt: NoteType, texts: dict[str, str]) -> list[str]:
+    card = Card(nt.name, fields={name: text for name, text in texts.items() if text.strip()})
+    return [finding.text for finding in rules.check(card, nt.fields, nt.kind == "cloze", strict=nt.designed)]
+
+
+def _new_findings(nt: NoteType, was: dict[str, str], now: dict[str, str]) -> list[str]:
+    """What the card rules say about the new text of a note and did not say about the old one. A back that was
+    too long with 45 words is no news with 47, so the numbers in a finding do not count."""
+    known = {re.sub(r"\d+", "", text) for text in _rule_findings(nt, was)}
+    return [text for text in _rule_findings(nt, now) if re.sub(r"\d+", "", text) not in known]
+
+
 EMPTIED = (
     "Cloze numbers that are gone. Their cards are empty now and stay until the user removes them in Anki "
     "(Tools > Empty Cards), with their review history. Put the number back if that was not meant:"
@@ -487,83 +591,127 @@ async def _other_pictures(a: App, names: set[str]) -> list[str]:
     ]
 
 
+HEAD_ONLY_NAMES = "The tags and the deck in a '##' line change nothing here: organize_notes tags notes and moves them."
+
+
 @tool("Update notes", OVERWRITES)
 async def update_notes(
     ctx: Ctx,
-    updates: Annotated[list[UpdateIn], Field(min_length=1, max_length=50)],
+    notes_text: Annotated[str | None, Field(description=NOTES_TEXT)] = None,
+    updates: Annotated[
+        list[UpdateIn] | None,
+        Field(min_length=1, max_length=MAX_UPDATES, description="The notes with their fields as HTML, instead"),
+    ] = None,
     force: Annotated[
         bool, Field(description="Needed for notes the user wrote: only for a change the user asked for")
     ] = False,
 ) -> str:
     """Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.
 
-    A field is replaced as a whole: read it with search_notes(html=true) first, or its pictures and formatting are
-    lost. Notes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them
+    Pass the notes as 'notes_text': read them with search_notes(text=true), change the text and send the '##' line
+    of each note with the fields that change. A field is replaced as a whole, and one that is not named stays.
+    'updates' takes fields as HTML instead: for formatting that a card's text cannot hold, and to empty a field.
+    Notes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them
     first; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.
     """
     a = app(ctx)
-    repeated = [nid for nid, times in Counter(update.note_id for update in updates).items() if times > 1]
+    if (updates is None) == (notes_text is None):
+        raise ToolError(
+            "Pass the notes as 'notes_text' or as 'updates'" + (", not both." if updates is not None else ".")
+        )
+    sent: list[tuple[int, dict[str, str] | Written]] = [(update.note_id, update.fields) for update in updates or []]
+    sent += [(note.note_id, note) for note in (_notes_of(notes_text) if notes_text is not None else [])]
+    repeated = [nid for nid, times in Counter(note_id for note_id, _ in sent).items() if times > 1]
     if repeated:
         raise ToolError(f"Nothing was changed: put all changes of a note into one update. In here twice: {repeated}")
-    infos = await a.anki.invoke("notesInfo", notes=[u.note_id for u in updates])
+    infos = await a.anki.invoke("notesInfo", notes=[note_id for note_id, _ in sent])
 
     errors: list[str] = []
     repairs: list[str] = []
     warnings: list[str] = []
+    judged: list[str] = []  # what the card rules say about text that is new
     emptied: list[str] = []
     lost: list[str] = []
     kept: set[str] = set()  # pictures the note had before
     unchanged: list[int] = []
     foreign: list[dict[str, Any]] = []
     planned: list[Planned] = []
-    for update, info in zip(updates, infos, strict=True):
+    retagged = False
+    elsewhere: list[tuple[dict[str, Any], str]] = []  # notes whose '##' line names a deck
+    for (note_id, source), info in zip(sent, infos, strict=True):
         if not info:
-            errors.append(f"{update.note_id}: there is no such note")
+            errors.append(f"{note_id}: there is no such note")
             continue
         if CREATED_TAG not in info["tags"] and not force:
             errors.append(
-                f"{update.note_id}: the user wrote this note. If they asked for this change, call again with "
+                f"{note_id}: the user wrote this note. If they asked for this change, call again with "
                 "force=true; otherwise ask them first"
             )
             continue
         nt = await a.note_types.of(info)
-        fields, unknown = nt.normalize({name: numbering.strip(value) for name, value in update.fields.items()})
-        if unknown:
-            errors.append(f"{update.note_id}: unknown fields {unknown}. {nt.name} has: {', '.join(nt.fields)}")
-            continue
+        as_text = isinstance(source, Written)
+        if isinstance(source, Written):
+            masks = (nt.io_fields or {}).get("occlusion")  # they are no text
+            names = [name for name in nt.written if name != masks]
+            if wrong := body(source.card, source.lines, names, known=PLUGIN_FIELDS, called=nt.name):
+                errors += [f"{note_id}: {problem}" for problem in wrong]
+                continue
+            fields = dict(source.card.fields)
+            tags = {tag.lower() for tag in info["tags"] if not tag.startswith(BATCH_PREFIX)}
+            retagged |= bool(source.card.tags) and {tag.lower() for tag in source.card.tags} != tags
+            if source.card.deck:
+                elsewhere.append((info, source.card.deck))
+        else:
+            fields, unknown = nt.normalize({name: numbering.strip(value) for name, value in source.items()})
+            if unknown:
+                errors.append(f"{note_id}: unknown fields {unknown}. {nt.name} has: {', '.join(nt.fields)}")
+                continue
         current = {name: field["value"] for name, field in info["fields"].items()}
-        done, typed = [], {}
+        done, typed, meant = [], {}, {}
         for name, value in fields.items():
-            typed[name], what = prepare(value)
+            if as_text:
+                meant[name], typed[name], what = render(value)
+            else:
+                typed[name], what = prepare(value)
             if what:
                 done.append(f"{name} {', '.join(what)}")
             if (shown := PLACEHOLDER.search(value)) and shown[0] not in current[name]:
                 errors.append(
-                    f"{update.note_id}: '{shown[0]}' in {name} only stands for a picture where a note is shown as "
+                    f"{note_id}: '{shown[0]}' in {name} only stands for a picture where a note is shown in one line. "
+                    "Read the note with search_notes(text=true) and write the picture as ![](name.png)"
+                    if as_text
+                    else f"{note_id}: '{shown[0]}' in {name} only stands for a picture where a note is shown as "
                     "text. Read the field with search_notes(html=true) and send its <img>"
                 )
         fields = {name: as_stored(value) for name, value in typed.items()}
         kept |= _media(current) & _media(fields)
         if (found := numbering.find(info)) and found[0] in fields:
             fields[found[0]] += numbering.marker(found[1])
-        fields = {name: value for name, value in fields.items() if value != as_stored(current[name])}
+        if as_text:  # text that was read and sent back shows the same, however Anki spells its HTML
+            fields = {name: value for name, value in fields.items() if not same_look(value, current[name])}
+        else:
+            fields = {name: value for name, value in fields.items() if value != as_stored(current[name])}
         if not fields:
-            unchanged.append(update.note_id)
+            unchanged.append(note_id)
             continue
         if done:
-            repairs.append(f"{update.note_id} " + "; ".join(done))
+            repairs.append(f"{note_id} " + "; ".join(done))
         if nt.kind != "io":
             old = lint({name: numbering.strip(current[name]) for name in fields})  # the user's own table, say
-            new = lint({name: typed[name] for name in fields})
-            warnings += [f"{update.note_id} {problem}" for problem in new if problem not in old]
+            new = lint({name: typed[name] for name in fields}, as_text=as_text)
+            warnings += [f"{note_id} {problem}" for problem in new if problem not in old]
+        if as_text and nt.kind != "io":
+            was = {name: to_text(numbering.strip(current[name])) for name in nt.written}
+            now = was | {name: meant[name] for name in fields}
+            judged += [f"{note_id} {finding}" for finding in _new_findings(nt, was, now)]
         after = {**current, **fields}
         if nt.kind != "basic" and (gone := sorted(set(cloze_ords(current)) - set(cloze_ords(after)))):
-            emptied.append(f"{update.note_id}: " + ", ".join(f"c{n}" for n in gone))
+            emptied.append(f"{note_id}: " + ", ".join(f"c{n}" for n in gone))
         if gone := sorted(_media(current) - _media(after)):
-            lost.append(f"{update.note_id}: " + ", ".join(gone))
+            lost.append(f"{note_id}: " + ", ".join(gone))
         if CREATED_TAG not in info["tags"]:
             foreign.append(info)
-        planned.append((update.note_id, fields, {name: current[name] for name in fields}))
+        planned.append((note_id, fields, {name: current[name] for name in fields}))
     # Images new to a note come from the images folder, or are in Anki already because another note uses them.
     new_images = {
         name
@@ -582,6 +730,12 @@ async def update_notes(
         "it under another name and send its <img>."
         for name in await _other_pictures(a, kept)
     ]
+    if elsewhere and not retagged:
+        with suppress(AnkiError):  # worth a line, not a failed update
+            homes = await _decks_of(a, [info for info, _ in elsewhere])
+            retagged = any(folded(deck) != folded(homes.get(info["noteId"], deck)) for info, deck in elsewhere)
+    if retagged:
+        notices.append(HEAD_ONLY_NAMES)
     if not planned:
         return "\n".join([f"Already had this content, left as they are: {unchanged}", *notices])
     if foreign:
@@ -619,6 +773,8 @@ async def update_notes(
     lines += notices
     if warnings:
         lines += ["Possible formatting problems, fix the real ones with update_notes:", *warnings]
+    if judged:
+        lines += ["What the card rules say about the new text, fix what is a real problem:", *judged]
     return "\n".join(lines)
 
 

@@ -46,8 +46,9 @@ New cards (follow the 'create-cards' skill): overview -> draft_add with cards_te
 builds the HTML) -> draft_preview to see them as on a phone -> show the returned cards to the user -> draft_edit
 until they approve -> draft_commit. Nothing reaches Anki before draft_commit.
 More than about 50 cards: card files with deck_check and deck_apply. Without Anki: deck_export writes an .apkg file.
-Existing cards: search_notes, update_notes (keeps the review history), organize_notes (tags, decks, suspending),
-stats for the cards the user struggles with. Every change to the collection returns a batch id that undo reverts.
+Existing cards: search_notes (text=true shows a note in full, the way update_notes takes it as notes_text),
+update_notes (keeps the review history), organize_notes (tags, decks, suspending), stats for the cards the user
+struggles with. Every change to the collection returns a batch id that undo reverts.
 Card numbers: if the user says "Biology 37", search_notes '"deck:Biology" ">#37<"'; a number from card files such
 as "08-22" is found with 'ID:08-22'. The server adds and keeps these numbers itself, never write them into a field.
 number_cards switches them on, only when the user asks.

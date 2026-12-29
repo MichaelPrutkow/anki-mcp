@@ -199,7 +199,8 @@ def _as_content(text: str, names: Sequence[str]) -> str:
 def write_card(card: Card, names: Sequence[str] = ()) -> str:
     """A card as the text that read_cards() reads. 'names' are the fields of its note type, also the empty ones."""
     top = [card.kind]
-    top += [f"id: {card.id}"] if card.id else [f"nid: {card.nid}"] if card.nid else []
+    top += [f"nid: {card.nid}"] if card.nid else []
+    top += [f"id: {card.id}"] if card.id else []
     top += [f"deck: {card.deck}"] if card.deck else []
     top += [f"tags: {' '.join(card.tags)}"] if card.tags else []
     lines = ["## " + " | ".join(top)]
@@ -658,10 +659,15 @@ def faithful(value: str) -> bool:
     return _same(to_html(to_text(value))) == _same(value)
 
 
+def same_look(one: str, other: str) -> bool:
+    """Whether two values of a field show the same on the card."""
+    return _same(one) == _same(other)
+
+
 def alike(one: str, in_anki: str) -> bool:
     """Whether a field shows the same as what Anki has for it. Anki gives a picture a longer name when a package
     brings another one under a name it has: that is still the picture of the card."""
-    return _same(one) == _same(_RENAMED.sub(r"\1\2", in_anki))
+    return same_look(one, _RENAMED.sub(r"\1\2", in_anki))
 
 
 # --- counting --------------------------------------------------------------------------------------------------------

@@ -162,7 +162,7 @@
   {
    "name": "search_notes",
    "title": "Search notes",
-   "description": "Find notes with Anki's search syntax. One line per note, newest first. export_notes writes them to a file.\n\nA card number shows as #37 after the note type. Find that card with '\"deck:Name\" \">#37<\"'.",
+   "description": "Find notes with Anki's search syntax. One line per note, newest first; text=true shows them in full, the way\nupdate_notes takes them. export_notes writes them to a file.\n\nA card number shows as #37 after the note type. Find that card with '\"deck:Name\" \">#37<\"'.",
    "inputSchema": {
     "properties": {
      "query": {
@@ -205,7 +205,12 @@
      },
      "html": {
       "default": false,
-      "description": "Show the fields in full, as the HTML that Anki stores. Read a note like this before update_notes rewrites one of its fields: without it, pictures and formatting are not shown",
+      "description": "Show the fields in full, as the HTML that Anki stores: for a field whose formatting a card's text cannot hold, which text=true names",
+      "type": "boolean"
+     },
+     "text": {
+      "default": false,
+      "description": "Show the fields in full, as card text: what update_notes takes as notes_text. Read a note like this before changing it: the one line per note leaves pictures and formatting out",
       "type": "boolean"
      }
     },
@@ -252,32 +257,53 @@
   {
    "name": "update_notes",
    "title": "Update notes",
-   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nA field is replaced as a whole: read it with search_notes(html=true) first, or its pictures and formatting are\nlost. Notes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.",
+   "description": "Change fields of existing notes. Keeps the review history, so prefer it over deleting and re-adding.\n\nPass the notes as 'notes_text': read them with search_notes(text=true), change the text and send the '##' line\nof each note with the fields that change. A field is replaced as a whole, and one that is not named stays.\n'updates' takes fields as HTML instead: for formatting that a card's text cannot hold, and to empty a field.\nNotes not created by this plugin need force=true: only for a change the user asked for, otherwise ask them\nfirst; they also confirm it in a dialog where their client can show one. Returns a batch id for undo.",
    "inputSchema": {
     "properties": {
-     "updates": {
-      "items": {
-       "properties": {
-        "note_id": {
-         "type": "integer"
-        },
-        "fields": {
-         "additionalProperties": {
-          "type": "string"
-         },
-         "description": "Only the fields that change, with their full new content (HTML)",
-         "type": "object"
-        }
+     "notes_text": {
+      "anyOf": [
+       {
+        "type": "string"
        },
-       "required": [
-        "note_id",
-        "fields"
-       ],
-       "type": "object"
-      },
-      "maxItems": 50,
-      "minItems": 1,
-      "type": "array"
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The notes as card text, the way search_notes(text=true) shows them. Each note starts with its line '## basic | nid: <note id>' ('## <note id>' is enough), then only the fields that change, as 'Field: content' lines with their full new content. A field is light Markdown: **bold**, ==marked==, `code`, ``` blocks with the language, $formula$ and $$formula$$, | tables |, '- ' lists, ![](picture.png), {{c1::gaps}}. LaTeX needs no doubled backslashes"
+     },
+     "updates": {
+      "anyOf": [
+       {
+        "items": {
+         "properties": {
+          "note_id": {
+           "type": "integer"
+          },
+          "fields": {
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Only the fields that change, with their full new content (HTML)",
+           "type": "object"
+          }
+         },
+         "required": [
+          "note_id",
+          "fields"
+         ],
+         "type": "object"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The notes with their fields as HTML, instead"
      },
      "force": {
       "default": false,
@@ -285,9 +311,6 @@
       "type": "boolean"
      }
     },
-    "required": [
-     "updates"
-    ],
     "type": "object"
    },
    "annotations": {

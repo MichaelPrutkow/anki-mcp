@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fake_anki import STOCK_CSS, FakeAnki
-from helpers import BASIC, BOTH_PROTOCOLS, Dialog, batch_id, call, draft_id, fails
+from helpers import BASIC, BOTH_PROTOCOLS, Dialog, batch_id, call, draft_id, fails, number_of
 from mcp.client import Client
 from PIL import Image
 
@@ -51,6 +51,99 @@ def texts(result) -> str:
 
 def pictures(result) -> int:
     return sum(c.type == "image" for c in result.content)
+
+
+# --- notes in Anki as text -------------------------------------------------------------------------------------------
+
+
+async def committed(client: Client, text: str = TEXT, deck: str = "Math") -> None:
+    await call(client, "draft_commit", draft_id=draft_id(await call(client, "draft_add", cards_text=text, deck=deck)))
+
+
+async def test_notes_are_read_and_changed_as_the_text_they_were_written_as(client: Client, anki: FakeAnki) -> None:
+    await committed(client)
+    first, second = sorted(anki.notes)
+    shown = await call(client, "search_notes", query="deck:Math", text=True)
+    assert shown.startswith("2 notes for 'deck:Math', showing the newest 2, all in deck Math:")
+    assert shown.index(f"nid: {second}") < shown.index(f"nid: {first}")  # newest first, as in one line each
+    assert f"## cloze | nid: {second} | id: 01-02 | tags: " in shown
+    assert "\nText: A {{c1::mutex}} lets only {{c2::one thread}} into the critical section." in shown
+    head = next(line for line in shown.split("\n") if f"nid: {first}" in line)
+    assert head.startswith(f"## basic | nid: {first} | tags: ") and "races" in head and "deck:" not in head
+    assert (
+        "\nFront: Two threads each run `n += 1` once, starting at $n = 0$. Why can the result be 1?\n"
+        "Back: **Both read 0 before either writes.** `n += 1` is three steps: read, add, write.\n"
+        "Explain: The second write overwrites the first." in shown
+    )
+    assert "<" not in shown and "cannot hold" not in shown
+
+    # only the field that changes goes back, in the same notation
+    back = "**Both read 0 before either writes.** The steps are read, add and write, so $n$ ends as `1`."
+    text = await call(client, "update_notes", notes_text=f"{head}\nBack: {back}")
+    assert text.startswith("Updated 1 note.") and "card rules" not in text
+    stored = fields(anki, first)
+    assert stored["Back"].startswith("<b>Both read 0 before either writes.</b> The steps are read")
+    assert "\\(n\\)" in stored["Back"] and '<code class="n">1</code>' in stored["Back"]
+    assert stored["Explain"] == "The second write overwrites the first."  # a field that is not named stays
+    again = await call(client, "search_notes", query=f"nid:{first}", text=True)
+    assert f"\nBack: {back}\n" in again
+
+    # what was read and is sent back as it is changes nothing, and the note id alone names the note
+    whole = again[again.index("## basic") :]
+    assert f"left as they are: [{first}]" in await call(client, "update_notes", notes_text=whole)
+    assert f"left as they are: [{first}]" in await call(client, "update_notes", notes_text=f"## {first}\nBack: {back}")
+
+    await call(client, "undo", batch_id=batch_id(text))
+    assert "is three steps: read, add, write." in fields(anki, first)["Back"]
+
+
+async def test_the_text_of_a_note_keeps_what_protects_notes(client: Client, anki: FakeAnki) -> None:
+    await call(client, "number_cards", deck="Math")
+    await committed(client, MORE)
+    first, second = sorted(anki.notes)
+    own = anki.add_user_note("Frage", 'Eine <font color="red">rote</font> <b>Antwort</b>')
+
+    shown = await call(client, "search_notes", query=f"nid:{own}", text=True)
+    assert f"## Basic | nid: {own}" in shown and "\nBack: Eine rote **Antwort**" in shown
+    assert "cannot hold all the formatting of these fields" in shown and f"\n{own} Back" in shown
+    assert "Pass text=true or html=true" in await fails(client, "search_notes", query="deck:Math", text=True, html=True)
+
+    assert "the user wrote this note" in await fails(
+        client, "update_notes", notes_text=f"## Basic | nid: {own}\nBack: neu"
+    )
+    assert "Updated 1 note" in await call(client, "update_notes", notes_text=f"## {own}\nBack: neu", force=True)
+    assert anki.notes[own]["fields"]["Back"]["value"] == "neu"
+
+    # the number of a card stays where it is and is never part of the text
+    shown = await call(client, "search_notes", query=f"nid:{first}", text=True)
+    assert "#1" not in shown and "kartennr" not in shown
+    await call(
+        client, "update_notes", notes_text=f"## basic | nid: {first}\nFront: Why does a second thread have to wait?"
+    )
+    assert number_of(anki, first) == 1 and "have to wait?" in anki.notes[first]["fields"]["Front"]["value"]
+
+    # what is wrong comes back with the note it is in, and nothing is changed
+    for text, problem in [
+        ("## basic\nBack: neu", "names no note"),
+        (f"## basic | nid: {first}\nRückseite: neu", "is not 'Field: content'. Basic (Explain) has: Front, Back"),
+        (f"## basic | nid: {first}\nBack: a\n\n## {first}\nFront: b", f"In here twice: [{first}]"),
+        ("## 42\nBack: neu", "42: there is no such note"),
+        (f"## basic | nid: {first}\nBack: Der Baum [image: baum.png]", "write the picture as ![](name.png)"),
+        (f"## basic | nid: {first}\nBack: ![](baum.png)", "no image baum.png in"),
+    ]:
+        assert problem in await fails(client, "update_notes", notes_text=text), text
+    both = {"notes_text": f"## {first}\nBack: neu", "updates": [{"note_id": first, "fields": {"Back": "neu"}}]}
+    assert "not both" in await fails(client, "update_notes", **both)
+    assert "Pass the notes as 'notes_text' or as 'updates'." in await fails(client, "update_notes")
+    assert "**The first one holds it.**" in await call(client, "search_notes", query=f"nid:{first}", text=True)
+
+    # the card rules look at text that is new, and the '##' line changes neither tags nor deck
+    long = " ".join(["Only one thread owns a lock at a time, and the others wait in a queue."] * 4)
+    text = await call(client, "update_notes", notes_text=f"## cloze | nid: {second} | tags: mine\nText: {long}")
+    assert "Updated 1 note" in text and "What the card rules say about the new text" in text
+    assert f"{second} Text has no gap" in text and "organize_notes tags notes and moves them" in text
+    assert "mine" not in anki.notes[second]["tags"]
+    assert "Cloze numbers that are gone" in text and f"{second}: c1" in text
 
 
 # --- cards as text ---------------------------------------------------------------------------------------------------
