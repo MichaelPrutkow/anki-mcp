@@ -21,9 +21,6 @@ Most AI agents hand you an `.apkg` or a `.csv` and stop there. Anki MCP works on
 whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards land in the deck you name,
 even with pictures where it makes sense! Change them later and the review history stays.
 
-Claude writes each card once, as plain text. Everything after that is code: the design, the checks and the
-preview you approve. So showing 200 cards costs one tool call and practically no output tokens.
-
 > Unofficial. Not affiliated with Ankitects.
 
 ## Features
@@ -187,7 +184,8 @@ dependencies and, on request, for YouTube, image URLs and AnkiWeb sync. Details 
 
 ## Gallery
 
-Six of the example cards of the `create-cards` skill, as the preview draws them.
+This is the preview you approve, and it costs practically no output tokens. A script renders it from the card
+text, deterministically, so Claude only has to show it: one tool call, whether it is 3 cards or 200.
 
 <p align="center">
   <picture>
