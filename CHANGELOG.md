@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.1.0 (unreleased)
+## 4.1.0 (2026-12-29)
 
 - You approve the cards as they look, and Claude no longer types them into the chat as well. `draft_preview`
   and `deck_check` take `show`, which opens the page with all cards in your browser. Where a client can put
