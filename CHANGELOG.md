@@ -1,6 +1,65 @@
 # Changelog
 
-## 3.6.0 (unreleased)
+## 4.0.0 (unreleased)
+
+The card design
+
+- New cards get one look: left-aligned text, the short answer bold and blue, the explanation behind a
+  button, light and dark mode, made for a phone. It comes as two note types, `Basic (Explain)` and
+  `Cloze (Explain)`, which are added to Anki with the first cards. No full sync is needed.
+- Your existing cards and note types stay as they are. To keep your own note types for new cards too, say so
+  once, or let Claude call `card_design` with `use="own"`. `card_design` also shows the design before
+  anything changes, sets the word on the button, and with `restyle` gives your own note types the same
+  styling. `undo` takes the styling back.
+- Card numbers have their own field in the new note types and stand small in a corner of the card.
+
+Cards
+
+- Claude writes cards as plain text with light Markdown: `**bold**`, `` `code` ``, code blocks, `$formulas$`,
+  tables, lists, pictures and gaps. The server builds the HTML, so a lost backslash or an open tag no longer
+  ends up on a card. The old way with HTML fields still works.
+- The server checks every card against the card rules and names what stands out: a long front or back, an
+  answer that is not first, a list, a yes/no question, too many gaps, a card that says what another one says.
+  Claude fixes it or leaves it for a reason before you see the cards.
+- `draft_preview` draws the cards as a phone shows them, 375 px wide, with Anki's own formulas, and says
+  what runs off the screen. Claude looks at the pictures, and you get a page with all cards.
+- The `create-cards` skill is new: a short answer first and one sentence with the reason, questions about
+  reasons, consequences and mistakes instead of terms, one card per item of a list, few gaps. From about
+  30 cards on you see ten first.
+
+Big decks, files and working without Anki
+
+- A deck of more than about 50 cards can live in text files, one per chapter, with a fixed number on every
+  card. `deck_check` reads and checks them and compares them with Anki. `deck_apply` backs the deck up, adds
+  the new cards and updates the changed ones. Review history, your own tags and what you edited in Anki stay,
+  and a card that changed on both sides waits for your decision.
+- `deck_export` writes a draft, card files or a deck from Anki into an `.apkg` file, with or without review
+  history, and writes a deck from Anki as card files. The same card always gets the same id, so a later file
+  updates it instead of adding a copy.
+- Without Anki, as in a cloud session, cards are still written, checked and previewed, and you get the
+  `.apkg` file to open on your phone.
+- Every tool can be called from a shell: `python3 server.py call <tool> '<json>'`. That is for sessions
+  that cannot start the server.
+
+Pictures
+
+- `render_graph` draws in one style: dark lines, 15 pt text, a white ground, every drawing 1000 px wide,
+  so text is the same size on every card. The `visuals` skill brings the same style for matplotlib.
+- `render_graph` and `stage_image` say when the text of a picture gets too small to read on a phone.
+
+Skills and agents
+
+- `exam-prep` plans the deck backward from the past exams, writes it into card files chapter by chapter and
+  checks it in six separate passes: blind, facts, coverage, knife, order, look. `deck_check` with `fronts`
+  returns only the questions for the blind pass.
+- The agent `card-auditor` is now `card-reviewer` and does one pass per run. Writer and reviewer use your
+  model instead of a fixed one.
+- `organize_notes` takes an Anki search in place of note ids, for example to suspend every card with the tag
+  `prio-C` at once.
+- `improve-cards` can bring old cards up to date in two steps: the look, then the text deck by deck.
+
+The rest of this list was written as 3.6.0, which was never released on its own.
+
 
 Safety
 

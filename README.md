@@ -14,26 +14,40 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
+  <img src="docs/cards.png" alt="Twelve cards as a phone shows them: left-aligned text, the short answer bold and blue, an explanation below it, formulas, code and drawings" width="820">
 </p>
 
 Most AI agents hand you an `.apkg` or a `.csv` to import. Anki MCP works on the collection itself. Give it
-whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards land in the deck you
-name, even with pictures where it makes sense!
+whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards are checked against a
+set of card rules, look the same on every card and land in the deck you name, even with pictures where it
+makes sense! Change them later and the review history stays.
+
+<p align="center">
+  <a href="https://github.com/MichaelPrutkow/anki-mcp/releases/download/anki--v3.3.0/demo.mp4"><img src="docs/demo.webp" alt="Demo: Claude turns a lecture on Transformers into Anki cards with pictures, shows the draft and adds it after approval" width="960"></a>
+</p>
 
 > Unofficial. Not affiliated with Ankitects.
 
 ## Features
 
+- **Card design:** left-aligned text, the short answer bold and blue, the explanation behind a button,
+  light and dark, made for a phone. It comes as two note types of its own. Your existing cards stay as
+  they are, and you can keep your own note types for new cards too.
 - **Pictures:** Graphviz graphs, trees and automata, figures cropped from PDFs, plots, image occlusion.
-- **Card rules:** one fact per card, no yes/no questions, lists as clozes, no
-  [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing).
+  Drawings share one style and stay readable on a phone.
+- **Card rules:** one fact per card, a short answer first, no yes/no questions, a list becomes one card per
+  item, no [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing). Every card is
+  checked before you see it, and Claude looks at it as a picture of a phone screen.
 - **Approval:** cards are shown before they are added. Clients with dialogs, such as Claude Code, also ask
   directly. "Commit directly" skips this, for example in scheduled runs.
+- **Big decks:** above about 50 cards the deck lives in text files next to your notes. One call brings
+  every change into Anki. Review history, what you edited in Anki by hand and your own tags stay.
+- **Without Anki:** no Anki in reach, as in a cloud session or with only a phone? The cards come as an
+  `.apkg` file. A later file from the same cards updates them and keeps the progress.
 - **Weak cards:** finds cards that keep failing and rewrites them. Review history is kept.
-- **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. Subagents go through every past
-  exam, exercise sheet and lecture, rank the topics by how often the exams ask them, then write, illustrate
-  and audit the cards. You approve the plan before any card is written.
+- **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. It reads every past exam, exercise
+  sheet and lecture, plans the deck backward from what the exams ask, writes it chapter by chapter and
+  checks it in six separate passes. You approve the plan before any card is written.
 - **Parallel sessions:** several sessions can write to the same collection at once, also while you review.
 - **Card numbers:** optional small `#37` on every note, to refer to a card as "Biology 37". Counted per
   top-level deck and never reassigned.
@@ -85,7 +99,7 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 | `/anki:create-cards` | cards from any material |
 | `/anki:visuals` | graphs, PDF figures, plots, image occlusion |
 | `/anki:improve-cards` | fixing weak cards, search, delete, undo |
-| `/anki:exam-prep` | a whole course as a prioritised deck (slash command only) |
+| `/anki:exam-prep` | a whole course as a deck planned from the past exams (slash command only) |
 | `/anki:check-setup` | checking the installation |
 
 ## Tools
@@ -95,14 +109,19 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 | `overview`, `search_notes`, `stats`, `draft_show` | read decks, notes, review stats, drafts |
 | `pdf_figures`, `youtube_transcript` | find figures in a PDF, read a video's transcript or outline |
 | `draft_add`, `draft_add_occlusion`, `draft_edit` | build a draft |
+| `draft_preview`, `deck_check` | see cards as a phone shows them, check a deck kept in card files |
 | `stage_image`, `render_graph` | pictures |
-| `export_notes` | notes as a Markdown file |
-| `draft_commit`, `update_notes`, `organize_notes`, `delete_notes`, `number_cards`, `math_css`, `undo`, `sync` | write to Anki |
+| `export_notes`, `deck_export` | notes as a Markdown file, cards as an `.apkg` file or as card files |
+| `draft_commit`, `deck_apply`, `update_notes`, `organize_notes`, `delete_notes`, `number_cards`, `card_design`, `math_css`, `undo`, `sync` | write to Anki |
 
 Only the tools in the last row change the collection. The two rows at the top change nothing at all; the
-ones in between write drafts, pictures and exports to your disk, so your client may ask before it runs
-them. Notes the plugin did not create are never deleted, and are changed only on request or after
-approval. The only files it opens are images, PDFs and its own Markdown exports.
+ones in between write drafts, pictures, previews and exports to your disk, so your client may ask before
+it runs them. `deck_apply` backs the deck up first and writes what you edited in Anki back into the card
+files. Notes the plugin did not create are never deleted, and are changed only on request or after
+approval. The only files it opens are images, PDFs, card files and its own Markdown exports.
+
+Every tool also runs from a shell, for sessions that cannot start the server:
+`python3 server.py tools`, then `python3 server.py call overview`.
 
 ## Other MCP clients
 
@@ -144,14 +163,20 @@ None required. If AnkiConnect does not listen on `http://127.0.0.1:8765`, set `A
 
 ## Privacy
 
-Everything runs locally, nothing is sent to me. Drafts and the undo journal live in `~/.anki-mcp`, pictures
-in `~/Pictures/Anki MCP`. The network is only used to install dependencies and, on request, for YouTube,
-image URLs and AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
+Everything runs locally, nothing is sent to me. Drafts, the undo journal and deck backups live in
+`~/.anki-mcp`, pictures and previews in `~/Pictures/Anki MCP`. The network is only used to install
+dependencies and, on request, for YouTube, image URLs and AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Limitations
 
 - Needs macOS 13 or Linux. No Windows support yet.
-- Needs a client that runs local MCP servers. A plain chat in the browser cannot reach one.
+- Needs a client that runs local MCP servers. A plain chat in the browser cannot reach one. A cloud
+  session with a shell can still write, check and preview cards and hand you an `.apkg` file.
+- The card design is for new cards. Existing note types can get its styling, but the button for the
+  explanation needs the plugin's note types, and moving old cards there is done in Anki (*Change Note
+  Type*) and costs one full sync.
+- A second `.apkg` file cannot see what you changed in Anki since the first. Card files with Anki running
+  can.
 - Anki is started automatically on macOS, and on Linux if an `anki` command exists.
 - Whatever asks in a dialog (adding cards, numbering, deleting, changing your own notes) needs a normal
   session. In threads of a Claude project the Claude app declines such dialogs by itself, and nothing is
@@ -159,6 +184,17 @@ image URLs and AnkiWeb sync. Details in [PRIVACY.md](PRIVACY.md).
 - Near-duplicates are flagged, not blocked, and only checked against the newest 1500 notes of a deck.
 - Undoing a delete restores the card without its review history.
 - Image occlusion supports rectangles only.
+
+## Gallery
+
+The example cards of the `create-cards` skill, one of every kind, as the preview draws them.
+
+<p align="center">
+  <img src="docs/cards-dark.png" alt="Nine example cards in dark mode" width="820">
+</p>
+<p align="center">
+  <img src="docs/cards-2.png" alt="The other example cards: a cloze, a language card, terms and a calculation" width="820">
+</p>
 
 ## Contributing
 

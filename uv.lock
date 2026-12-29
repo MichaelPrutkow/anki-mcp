@@ -14,7 +14,7 @@ constraints = [{ name = "cryptography", marker = "platform_machine == 'x86_64' a
 
 [[package]]
 name = "anki-mcp"
-version = "3.5.2"
+version = "4.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
