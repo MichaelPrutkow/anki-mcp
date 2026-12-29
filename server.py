@@ -169,7 +169,7 @@ def find_python() -> Path:
     sys.exit(1)
 
 
-def start_again() -> None:
+def start_again(arguments=()) -> None:
     forget_the_rest()
     os.chdir(ROOT)  # "python -m" looks for modules in the current folder first, and Claude was opened in any project
     python = find_python()
@@ -177,13 +177,13 @@ def start_again() -> None:
         clean_up(python.parents[1])
     except OSError as e:
         say(f"could not clean up: {e}")
-    os.execv(str(python), [str(python), str(ROOT / "server.py"), SERVE])
+    os.execv(str(python), [str(python), str(ROOT / "server.py"), SERVE, *arguments])
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != [SERVE]:
-        start_again()
+    if sys.argv[1:2] != [SERVE]:
+        start_again(sys.argv[1:])
     sys.path.insert(0, str(ROOT / "src"))
     from anki_mcp import main
 
-    main()
+    main(sys.argv[2:])  # nothing: the server. "call <tool> <arguments>" and the like: one call from a shell

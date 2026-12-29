@@ -237,6 +237,11 @@ def browser() -> str | None:
     apps = ("Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser")
     found = [shutil.which(name) for name in names]
     found += [f"{root}/Applications/{app}.app/Contents/MacOS/{app}" for root in ("", Path.home()) for app in apps]
+    # The Chromium that Playwright brought: Claude's cloud sessions have it, and no other browser.
+    found += [
+        "/opt/pw-browsers/chromium",
+        *map(str, sorted(Path.home().glob(".cache/ms-playwright/chromium-*/*/chrome"))),
+    ]
     given = os.environ.get("ANKI_MCP_BROWSER")
     return given or next((path for path in found if path and Path(path).exists()), None)
 

@@ -53,6 +53,10 @@ def _label(card: FileCard) -> str:
     return card.card.id or f"note {card.card.nid}"
 
 
+def _notes_and_cards(notes: int, cards: int) -> str:
+    return count(notes, "note") + (f" ({cards} cards)" if cards != notes else "")
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^\w-]+", "-", name).strip("-")[:40] or "deck"
 
@@ -746,7 +750,7 @@ async def _apply(
         batch_id, wrong, cards = await _add(a, checked, add, positions)
         state.save()
         added = len(add) - sum("not in Anki" in problem for problem in wrong)
-        done.append(f"added {count(added, 'note')}" + (f" ({cards} cards)" if cards != added else ""))
+        done.append(f"added {_notes_and_cards(added, cards)}")
         undo.append(f'undo("{batch_id}") removes the new notes')
         problems += wrong
     if update:
@@ -866,7 +870,7 @@ async def _from_files(a: App, target: Path, path: str, deck: str | None) -> str:
     state.pictures |= {name: checked.pictures[name][1] for name in pictures}
     state.save()
     with_pictures = f" with {count(len(pictures), 'picture')}" if pictures else ""
-    lines = [f"Wrote {count(made, 'note')} ({cards} cards) of deck '{checked.deck}'{with_pictures} to {target}."]
+    lines = [f"Wrote {_notes_and_cards(made, cards)} of deck '{checked.deck}'{with_pictures} to {target}."]
     if not changed:
         lines.append(
             "None of them changed since Anki got them last. Where Anki has these cards it takes nothing from the "
@@ -909,7 +913,7 @@ async def _from_draft(a: App, target: Path, draft_id: str) -> str:
             "'## cloze'). The cards of this draft are of other note types, which need Anki."
         )
     made_notes, cards = await asyncio.to_thread(apkg.build, target, notes, pictures)
-    lines = [f"Wrote {count(made_notes, 'note')} ({cards} cards) of draft {draft_id} to {target}. The draft stays."]
+    lines = [f"Wrote {_notes_and_cards(made_notes, cards)} of draft {draft_id} to {target}. The draft stays."]
     if skipped:
         lines.append(
             f"Not in the file: {_listed(skipped)}. Image occlusion and cards of the user's own note types need Anki; "

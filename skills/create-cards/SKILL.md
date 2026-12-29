@@ -99,9 +99,15 @@ Drafts are kept for 14 days. `draft_show` without an id lists them, so a draft c
 
 ## Without Anki
 
-In a cloud session, or when Anki is closed, the cards can still be written, checked and previewed. If `overview` and the other anki tools are missing, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
+In a cloud session or a thread of a project the anki tools are often not connected, and no Anki is in reach. If `overview` is not among your tools, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing and you have a shell, call them there, any of them, with the arguments as one JSON object:
 
-When the cards are approved, call `deck_export` with `format="apkg"` and give the user the file. They open it on their phone or computer and choose Anki. A later file made from the same cards updates them and keeps their progress, so keep the card file as well.
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/server.py" call draft_add '{"deck": "Biology", "cards_text": "## basic\nFront: ..."}'
+```
+
+`tools` in place of `call ...` lists them, `help draft_add` describes one, and long arguments can come from a file: `call draft_add < arguments.json`. A picture comes back as a file to read. If the path above was not filled in, `server.py` is in the plugin's folder under `~/.claude/plugins`. With neither tools nor a shell, follow step 1 of the `check-setup` skill.
+
+Without Anki the cards are written, checked and previewed as always, and only `draft_commit` and `deck_apply` cannot work. Once the user has approved the cards, call `deck_export` with the draft or the card files and give them the `.apkg` file. Tell them in two sentences to open it on their phone or computer and to choose Anki. A later file from the same card files updates the cards and keeps their progress, so for more than a handful of cards write card files as `big-decks.md` describes, and keep them.
 
 ## The text format
 

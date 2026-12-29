@@ -6,6 +6,7 @@ A phone shows a card about 340 px wide. The checks name what does not fit, this 
 - [Code](#code)
 - [Tables](#tables)
 - [Gaps](#gaps)
+- [Lines that look like a field](#lines-that-look-like-a-field)
 - [Other note types](#other-note-types)
 
 ## Formulas
@@ -39,6 +40,10 @@ At most five columns and six rows, with short cells. A table suits small data th
 - `{{c1::hidden::hint}}` shows a hint in the gap, for a gap that could be filled in several ways.
 - Gaps work inside formulas and code. In a formula Anki shows the filled part neither bold nor blue, so keep the formula short.
 - A `::` that belongs to the hidden text, as in `std::move`, has to stand in code, in backticks or in a block. In a sentence it starts the hint.
+
+## Lines that look like a field
+
+A field runs until the next line that starts with a field name or with `##`. If a line of your text starts that way, such as `Back: ...` inside an answer, put a space in front of it: a line that begins with a space always belongs to the field above, and the card does not show the space. Inside a code block every line is code.
 
 ## Other note types
 

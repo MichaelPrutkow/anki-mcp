@@ -67,7 +67,7 @@ def python_at(path: Path) -> Path:
     return path
 
 
-def started_with(launcher, monkeypatch) -> tuple:
+def started_with(launcher, monkeypatch, *arguments: str) -> tuple:
     """What start_again() starts in place of this process: (program, arguments, environment)."""
     started = []
 
@@ -77,7 +77,7 @@ def started_with(launcher, monkeypatch) -> tuple:
 
     monkeypatch.setattr(launcher.os, "execv", execv)
     with pytest.raises(SystemExit):
-        launcher.start_again()
+        launcher.start_again(arguments)
     [program_args_env] = started
     return program_args_env
 
@@ -99,6 +99,11 @@ def test_the_python_inside_anki_comes_before_the_old_launcher_venv() -> None:
     assert "/usr/local/share/anki/python/bin/python3" in pythons
     first_old = next(i for i, python in enumerate(pythons) if "AnkiProgramFiles" in python)
     assert all("AnkiProgramFiles" in python for python in pythons[first_old:])
+
+
+def test_a_call_from_the_shell_goes_to_the_same_python_with_its_arguments(launcher, monkeypatch):
+    program, args, _ = started_with(launcher, monkeypatch, "call", "overview", "{}")
+    assert args == [program, str(ROOT / "server.py"), launcher.SERVE, "call", "overview", "{}"]
 
 
 def test_without_uv_the_server_starts_on_ankis_python_and_leaves_no_bytecode_there(launcher, tmp_path, monkeypatch):
