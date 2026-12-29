@@ -37,17 +37,17 @@ Back: $P(A)$ is what you believed before you knew about $B$.
 `examples.md` in this folder has eighteen, one for every kind of card.
 
 - **Front** gives the situation in a few words, then asks one question.
-- **Back** starts with the answer in bold, which the card shows in blue: the few words that would earn the point, often three to seven. One sentence with the reason follows.
-- **Explain** sits behind a button, for someone who just got the card wrong: an example, the longer reason, the usual mistake. Many cards need none. What has to be known never stands only there, because most learners will not open it.
+- **Back** starts with the answer in bold, which the card shows in blue: the few words that would earn the point, about five. One full sentence follows, about fifteen words, with the reason: why it is so, how it works or what it rules out.
+- **Explain** sits behind a button, for someone who just got the card wrong: an example, the longer reason, the usual mistake. Many cards need none. What has to be known never stands only there, because most learners will not open it: a term, a second reason or a formula that the exam can ask for gets a card of its own.
 - **Context** is a small grey line under the question for what is given: a schema, a unit, the language of the answer.
 - **Gloss** spells out one rare abbreviation: `(TTL = time to live)`.
 - **Source** is stored with the note and not shown.
 
-Aim for about 20 words on the front and 20 on the back.
+Aim for about 20 words on the front and 20 on the back. A side that is much shorter usually lacks the situation or the reason.
 
 ## What to ask
 
-Work backward from where the knowledge will be needed: past exams, exercises and the user's own mistakes first, then the source. For each topic, settle three things before writing: what has to be known, how it gets asked, and what people get wrong. For every card you should be able to say what the learner loses without it. "It was on the slide" is no answer, and then there is no card. Motivation, history and connecting prose rarely have one.
+Work backward from where the knowledge will be needed: past exams, exercises and the user's own mistakes first, then the source. For each topic, settle three things before writing: what has to be known, how it gets asked, and what people get wrong. For every card you should be able to say what the learner loses without it. "It was on the slide" is no answer, and then there is no card. Motivation, anecdotes and connecting prose rarely have one. A name, a year or a number has one where a task could ask for exactly it, and in a summary written for the exam that is most of them. The topics the exam weighs most still get the most cards.
 
 Mix three layers. At least a third of the cards ask for principles (why it works, what breaks without it), because these carry over to questions nobody has seen yet. The others are tools (a formula, a first step) and traps (the plausible wrong claim, the twin it gets confused with). Put the idea before the formula and the formula before the trap: Anki shows new cards in the order you send them.
 
@@ -59,7 +59,7 @@ Mix three layers. At least a third of the cards ask for principles (why it works
 | carry out a procedure | the next step or the one decision that matters, never the whole procedure |
 | use a formula | a one-step case with friendly numbers, or the formula with one part missing |
 | diagnose or read something | what a symptom, a curve, an output or a case points to |
-| know a term | the term that fits a situation |
+| know a term | the term that fits a situation, and for a term the exam wants explained also what it does or rules out |
 | know a list | each item on a card of its own, through a situation that only this item fits |
 | use a word or a grammar form | a sentence in which only this one fits |
 
@@ -67,7 +67,7 @@ A theorem is more than its statement. Good questions are what breaks when a hypo
 
 ## Rules for every card
 
-1. **One idea.** Anki schedules a card as a whole, so what can be forgotten separately gets a card of its own.
+1. **One idea.** Anki schedules a card as a whole, so what can be forgotten separately gets a card of its own. A question that asks for two things with an "and" is two cards, unless the second is only the reason for the first.
 2. **Exactly one answer.** The question says what it wants: a term, a number, a reason, a line of code. Someone who knows the subject but not the chapter has to arrive at your answer and at no other.
 3. **It stands alone.** No "as above", no paper, at most two easy steps of arithmetic. The first words say what the card is about.
 4. **No lists.** Whoever knows two of three items fails the card and repeats all three. If the order is the content, ask what comes next.
@@ -83,11 +83,11 @@ Make a picture when the idea is in it: a tree, a curve, a circuit, a before and 
 ## Workflow
 
 1. **Look around.** Call `overview` once per conversation and use its deck names exactly. Check with `search_notes` what the deck already has on the topic. Read a YouTube video with `youtube_transcript`. If the tools are missing or Anki cannot be reached, see "Without Anki" below.
-2. **Write the cards** as `cards_text`. Read `formats.md` before the first card with a formula, code, a table or a gap. With more than about 30 cards, write ten, go through steps 3 to 6 with them and write the rest once the user likes them. Beyond about 50, keep them in files as `big-decks.md` describes. For a whole course, tell the user about `/anki:exam-prep`.
+2. **Write the cards** as `cards_text`. Read `formats.md` before the first card with a formula, code, a table or a gap. With more than about 30 cards, the user sees a sample first: write only ten, go through steps 3 to 6 with these, and write the rest into the same draft once the user likes them. Beyond about 50, keep them in files as `big-decks.md` describes. For a whole course, tell the user about `/anki:exam-prep`.
 3. **Call `draft_add`.** It turns the text into Anki's format, checks it and keeps it in a draft. Nothing reaches Anki yet. After errors nothing was added: fix them and send all cards again. Decide on every hint: fix it with `draft_edit`, or leave it because the card is better that way.
-4. **Read them as the learner.** Take the fronts alone, in mixed order, and answer each one. Where your first answer is not the one on the back, or a second answer could be defended, the question is at fault: add the words that pin it down. Then cut words, and drop the weakest tenth of the cards.
+4. **Read them as the learner.** Take the fronts alone, in mixed order, and answer each one. Where your first answer is not the one on the back, or a second answer could be defended, the question is at fault: add the words that pin it down. Then cut words, and drop the weakest tenth of the cards. Last, hold the source against the cards: what a task could ask for and no card covers gets one.
 5. **Call `draft_preview` and look at the pictures.** Fix what is cut off, crowded or hard to read. The text alone does not show it.
-6. **Show the cards** in the chat, every card with all its fields, word for word as the tool returned them, because the user approves the exact text. Add where the preview page is, and say in one sentence what you left out on purpose. Then ask whether to add them or what to change.
+6. **Show the cards** in the chat: every card of the draft with all its fields, word for word as the tool returned them, one block per card with its number. Do not summarize, shorten or paraphrase them, however many there are: the user approves the exact text, and the preview page only shows how it looks. Add where that page is, and say in one sentence what you left out on purpose. Then ask whether to add the cards or what to change.
 7. **Apply changes** with `draft_edit`, only the fields that change, and show those cards again.
 8. **Call `draft_commit` after the user has said yes.** Pass `cards` if they approved only some. If their client asks once more and they decline there, nothing was added: ask what to change and do not call it again on your own. Report in one or two sentences how many cards went where, and the batch id that `undo` takes. If they study on a phone, offer `sync`.
 
