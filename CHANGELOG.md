@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.0.1 (unreleased)
+## 4.0.1 (2026-12-29)
 
 - The page with all cards is one file that opens on every device. Its pictures are inside, and its formulas
   are set once by the browser that takes the pictures. Before, it only opened on the computer it was written
