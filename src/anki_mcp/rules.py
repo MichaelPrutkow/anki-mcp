@@ -228,19 +228,31 @@ def check_together(cards: Sequence[Entry], similar: bool = True) -> list[Finding
         (label, card, card.fields.get(names[0], ""), _bare(card.fields.get(names[0], "")))
         for label, card, names, _ in cards
     ]
-    for i, (label, card, question, text) in enumerate(asked):
-        for other, _, question2, text2 in asked[i + 1 :] if similar else []:
-            if len(text) < 12 or pictures(question) != pictures(question2):
+    shown = [pictures(question) for _, _, question, _ in asked]
+    said = [_content_words(text) for _, _, _, text in asked]
+    # Each question against those before it: difflib prepares the second text of a pair, so that one stays while
+    # the first ones change. 500 cards take about a second.
+    same: dict[int, list[int]] = {}
+    matcher = difflib.SequenceMatcher(None)
+    for j, (_, _, _, text2) in enumerate(asked if similar else []):
+        matcher.set_seq2(text2)
+        for i in range(j):
+            if len(asked[i][3]) < 12 or shown[i] != shown[j]:
                 continue
-            match = difflib.SequenceMatcher(None, text, text2)
-            if match.real_quick_ratio() > SIMILAR and match.quick_ratio() > SIMILAR and match.ratio() > SIMILAR:
-                found.append(Finding(label, "check", f"asks almost the same as {other}: which one goes?", other=other))
+            matcher.set_seq1(asked[i][3])
+            if matcher.real_quick_ratio() > SIMILAR and matcher.quick_ratio() > SIMILAR and matcher.ratio() > SIMILAR:
+                same.setdefault(i, []).append(j)
+    for i, (label, card, _, text) in enumerate(asked):
+        for j in same.get(i, []):
+            other = asked[j][0]
+            found.append(Finding(label, "check", f"asks almost the same as {other}: which one goes?", other=other))
         for answer in bold(card.fields.get("Back", "")):
             told = _bare(answer)
-            for other, other_card, _, text2 in asked:
+            if len(told) <= 11:
+                continue
+            for j, (other, other_card, _, text2) in enumerate(asked):
                 # The same term elsewhere is fine, the same subject with it is not.
-                near = len(_content_words(text) & _content_words(text2)) >= 4
-                if other_card is not card and near and len(told) > 11 and f" {told} " in f" {text2} ":
+                if other_card is not card and f" {told} " in f" {text2} " and len(said[i] & said[j]) >= 4:
                     gives = f"the question of {other} gives this answer away: {answer}"
                     found.append(Finding(label, "check", gives, other=other))
     clozes = sum(cloze for _, _, _, cloze in cards)

@@ -1,15 +1,19 @@
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import httpx
 import pytest
 from fake_anki import FakeAnki
 from mcp.client import Client
+from PIL import Image
 
 from anki_mcp import (  # noqa: F401  importing registers the tools
     collection,
+    decks,
     drafts,
     images,
     look,
+    preview,
     server,
     stats,
     undo,
@@ -37,3 +41,31 @@ def anki(monkeypatch: pytest.MonkeyPatch, tmp_path) -> FakeAnki:
 async def client(anki: FakeAnki) -> AsyncGenerator[Client, None]:
     async with Client(mcp) as c:
         yield c
+
+
+@pytest.fixture
+def no_anki(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("nobody there", request=request)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(refuse), **kwargs)
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("ANKI_CONNECT_URL", "http://anki.example:8765")  # not this computer: nothing to start
+
+
+@pytest.fixture
+def camera(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Takes the pictures of the preview without a browser. Holds the pages it was shown."""
+    pages: list[str] = []
+
+    def photograph(document: str, target: Path, columns: int = 3, scale: int = 1) -> list[str]:
+        pages.append(document)
+        Image.new("RGB", (60, 40), "white").save(target)
+        return ["#1: code is too wide"] if "far too wide" in document else []
+
+    monkeypatch.setattr(preview, "photograph", photograph)
+    monkeypatch.setattr(preview, "engine", lambda: "a browser")
+    return pages

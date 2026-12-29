@@ -8,6 +8,7 @@ import pytest
 from anki_mcp import design
 from anki_mcp.cardtext import (
     Card,
+    alike,
     blocks,
     bold,
     cloze_spans,
@@ -218,20 +219,54 @@ def test_every_example_card_reads_back_as_it_was_written() -> None:
         ("<div><strong>Bold</strong> and <em>slanted</em> &quot;quoted&quot;</div>", '**Bold** and *slanted* "quoted"'),
         ("5&nbsp;ms &lt; 1 s, costs 5 $", "5 ms < 1 s, costs 5 \\$"),
         ("x <ul><li>a</li><li>b</li></ul> y", "x\n- a\n- b\ny"),
+        (  # a code block is its lines: the plugin marks and colours it its own way
+            '<pre><code class="language-python">def f(xs):\n    return [x for x in xs if x &lt; 2]</code></pre>',
+            "```python\ndef f(xs):\n    return [x for x in xs if x < 2]\n```",
+        ),
     ],
 )
 def test_html_from_ankis_editor_reads_as_text_without_a_visible_change(value: str, text: str) -> None:
     assert to_text(value) == text and faithful(value)
 
 
+def test_two_fields_are_alike_if_they_show_the_same() -> None:
+    made = to_html("```python\nif x:\n    return 1\n```\n**Yes.** It returns.")
+    assert alike(made, "<pre><code>if x:\n    return 1</code></pre><strong>Yes.</strong>&nbsp;It returns.<br>")
+    assert not alike(made, made.replace("    ", "  "))  # indentation shows in code
+    assert not alike(made, made.replace("returns", "comes back"))
+    # Anki renames a picture that a package brings under a name it has for another one.
+    assert alike('<img src="tree.png">', '<img src="tree-5c79d92f0d1dfc71e1d5f73fcb028a0679176b7f.png">')
+    assert not alike('<img src="tree.png">', '<img src="bush.png">')
+
+
+def test_a_code_block_right_after_the_name_of_a_field_ends_where_it_ends() -> None:
+    text = "## basic\nFront: ```python\nx = 1\n```\nWhat is x?\nBack: **1.** It is set.\n\n## basic\nFront: Next?\nBack: **Yes.** Sure."
+    cards, problems = read_cards(text, lambda kind: ("Basic (Explain)", ("Front", "Back", "Explain")))
+    assert not problems and [list(card.fields) for card in cards] == [["Front", "Back"], ["Front", "Back"]]
+    assert cards[0].fields["Front"] == "```python\nx = 1\n```\nWhat is x?"
+
+
+def test_a_line_that_begins_with_a_space_is_content_and_a_card_is_written_that_way() -> None:
+    fields = {
+        "Front": "```yaml\nBack: no field\n## no card\n```\nWhat does the file set?",
+        "Back": "**Nothing.** These lines are text:\nExplain: like this\n## and this\nNote: and this stays as it is",
+    }
+    card = Card("basic", id="01-09", fields=fields, notes={"Why": "one\nExam: two"})
+    names = ("Front", "Back", "Explain")
+    written = write_card(card, names)
+    assert "\n Explain: like this\n ## and this\nNote: and this stays as it is\n" in written
+    assert "\nBack: no field\n## no card\n" in written  # code is never read as anything else
+    again, problems = read_cards(
+        written + "\n\n## basic | id: 01-10\nFront: Next?\nBack: **Yes.** Sure.", lambda kind: ("B", names)
+    )
+    assert not problems and len(again) == 2 and again[0].notes == {"Why": "one\n Exam: two"}
+    assert all(alike(to_html(again[0].fields[name]), to_html(text)) for name, text in fields.items())
+
+
 @pytest.mark.parametrize(
     ("value", "text"),
     [
         ('<span style="color: red">red</span> <font color="#00f">blue</font>', "red blue"),
-        (
-            '<pre><code class="language-python">def f(xs):\n    return [x for x in xs if x &lt; 2]</code></pre>',
-            "```python\ndef f(xs):\n    return [x for x in xs if x < 2]\n```",
-        ),
         ("<code>memcpy(dst, src, n)</code>", "`memcpy(dst, src, n)`"),
         ("<code>a<br>b</code> and <code></code>x", "```\na\nb\n```\nand x"),
         (

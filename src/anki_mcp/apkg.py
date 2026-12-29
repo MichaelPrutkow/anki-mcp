@@ -47,6 +47,8 @@ class Packed:
     fields: dict[str, str]  # as HTML; a field that is missing stays empty
     tags: list[str] = field(default_factory=list)
     deck: str = ""  # empty: the deck every collection has
+    changed: int = 0  # when its text last changed, in seconds; 0 is now. Anki takes a note it has only if this is later
+    position: int = 0  # where its first card stands among the new cards; 0: in the order of the package
 
 
 def guid(key: str, card_id: str) -> str:
@@ -54,9 +56,9 @@ def guid(key: str, card_id: str) -> str:
     return "am-" + hashlib.sha1(f"{key}|{card_id}".encode()).hexdigest()[:16]
 
 
-def _model(nt: Design, css: str) -> dict:
+def _model(nt: Design, css: str, styled: int) -> dict:
     return {
-        "id": nt.id, "name": nt.name, "type": int(nt.cloze), "mod": CHANGED, "usn": -1, "sortf": 0, "did": None,
+        "id": nt.id, "name": nt.name, "type": int(nt.cloze), "mod": styled, "usn": -1, "sortf": 0, "did": None,
         "css": css, "latexPre": "", "latexPost": "", "latexsvg": False, "tags": [], "vers": [],
         "req": [[0, "any", [0]]],
         "tmpls": [{"name": nt.template, "ord": 0, "qfmt": nt.front, "afmt": nt.back, "bqfmt": "", "bafmt": "",
@@ -90,13 +92,16 @@ def pictures_in(notes: list[Packed]) -> list[str]:
     return sorted({name for name in names if not name.startswith(("http://", "https://", "data:"))})
 
 
-def build(path: Path, notes: list[Packed], pictures: dict[str, Path], css: str = "") -> tuple[int, int]:
+def build(
+    path: Path, notes: list[Packed], pictures: dict[str, Path], css: str = "", styled: int = CHANGED
+) -> tuple[int, int]:
     """Write the package. New cards are shown in the order of 'notes'. 'pictures' says where each picture of the
-    notes is. Returns how many notes and how many cards it holds."""
+    notes is. 'styled' is the age of the note types: Anki takes their styling from the package only if it is later
+    than its own, so 0 never changes what is there. Returns how many notes and how many cards the package holds."""
     ms = int(time.time() * 1000)
     now = ms // 1000
     used = {note.design.id: note.design for note in notes}  # a note type without a note is not imported
-    models = {str(nt.id): _model(nt, css or styling()) for nt in used.values()}
+    models = {str(nt.id): _model(nt, css or styling(), styled) for nt in used.values()}
     deck_ids = {name: ms + i for i, name in enumerate(dict.fromkeys(note.deck for note in notes if note.deck))}
     decks = {"1": _deck(DEFAULT_DECK, "Default", 0)} | {str(i): _deck(i, name, now) for name, i in deck_ids.items()}
     total = 0
@@ -112,15 +117,16 @@ def build(path: Path, notes: list[Packed], pictures: dict[str, Path], css: str =
             tags = f" {' '.join(note.tags)} " if note.tags else ""
             db.execute(
                 "INSERT INTO notes VALUES (?,?,?,?,-1,?,?,?,?,0,'')",
-                (note_id, note.guid, nt.id, now, tags, "\x1f".join(values), values[0], checksum),
+                (note_id, note.guid, nt.id, note.changed or now, tags, "\x1f".join(values), values[0], checksum),
             )
             gaps = sorted({int(n) - 1 for n in _GAP.findall(values[0])}) if nt.cloze else [0]
             for ord in gaps or [0]:
                 total += 1
                 db.execute(
                     "INSERT INTO cards VALUES (?,?,?,?,?,-1,0,0,?,0,0,0,0,0,0,0,0,'')",
-                    (ms + 100_000 + total, note_id, deck_ids.get(note.deck, DEFAULT_DECK), ord, now, total),
-                )
+                    (ms + 100_000 + total, note_id, deck_ids.get(note.deck, DEFAULT_DECK), ord, now,
+                     note.position or total),
+                )  # fmt: skip
         db.commit()
         db.close()
         names = [name for name in pictures_in(notes) if name in pictures]

@@ -240,11 +240,6 @@ async def _note_type(a: App, name: str) -> NoteType | str:
     return f"{wanted}. There are: basic, cloze, {', '.join(sorted(nt.name for nt in types))}"
 
 
-def _written(nt: NoteType) -> tuple[str, ...]:
-    """The fields a card's text fills. In the plugin's note types the number comes from 'id:' in the '##' line."""
-    return tuple(name for name in nt.fields if name != "ID") if nt.designed else nt.fields
-
-
 async def _read_cards_text(a: App, text: str, note_type: str | None) -> list[tuple[Card, NoteType]]:
     """The cards of a cards_text, each with its note type."""
     named: dict[str, NoteType | str] = {}
@@ -253,7 +248,7 @@ async def _read_cards_text(a: App, text: str, note_type: str | None) -> list[tup
 
     def fields_of(kind: str) -> tuple[str, tuple[str, ...]] | str:
         nt = named[kind or note_type or ""]
-        return nt if isinstance(nt, str) else (nt.name, _written(nt))
+        return nt if isinstance(nt, str) else (nt.name, nt.written)
 
     cards, problems = read_cards(text, fields_of)
     found = [(card, nt) for card in cards if isinstance(nt := named[card.kind or note_type or ""], NoteType)]

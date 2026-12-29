@@ -240,6 +240,7 @@ class FakeAnki:
         """Terms are ANDed, OR separates groups, - is not: deck:, note:, tag:, nid:, cid:, is:new, anything else is
         text in a field."""
         groups: list[list[str]] = [[]]
+        query = re.sub(r'[()](?=(?:[^"]*"[^"]*")*[^"]*$)', " ", query)  # brackets around terms, not those in a name
         for quoted, bare in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', query):
             if bare == "OR":
                 groups.append([])
@@ -375,8 +376,9 @@ class FakeAnki:
 
     def importPackage(self, path: str) -> bool:
         """What Anki 26.11 does with a package, as far as the plugin relies on it: a note type comes along if none
-        has its id, a note with a known guid gets the package's fields and tags and keeps its deck and its reviews,
-        a new one goes into the deck the package names. A note whose note type has other fields here is left out."""
+        has its id, a note with a known guid gets the package's fields and tags if the package's note is newer, and
+        keeps its deck and its reviews, a new one goes into the deck the package names. A note whose note type has
+        other fields here is left out."""
         self.imported.append(path)
         with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(path) as package:
             package.extract("collection.anki2", folder)
@@ -385,7 +387,7 @@ class FakeAnki:
                 self.media[name] = package.read(number)
             db = sqlite3.connect(Path(folder) / "collection.anki2")
             models, decks = (json.loads(text) for text in db.execute("SELECT models, decks FROM col").fetchone())
-            notes = db.execute("SELECT id, guid, mid, tags, flds FROM notes ORDER BY id").fetchall()
+            notes = db.execute("SELECT id, guid, mid, tags, flds, mod FROM notes ORDER BY id").fetchall()
             cards = db.execute("SELECT nid, did, ord FROM cards ORDER BY due").fetchall()
             db.close()
         here = {m["id"]: m for m in self.models}
@@ -397,16 +399,17 @@ class FakeAnki:
                 self.css[model["name"]] = model["css"]
                 here[model["id"]] = model
         by_guid = {note["guid"]: note for note in self.notes.values() if "guid" in note}
-        for nid, guid, mid, tags, flds in notes:
+        for nid, guid, mid, tags, flds, mod in notes:
             model = here[mid]
             names = [f["name"] for f in sorted(model["flds"], key=lambda f: f["ord"])]
             if names != [f["name"] for f in sorted(models[str(mid)]["flds"], key=lambda f: f["ord"])]:
                 continue  # Anki 26.11 imports it into a second note type, or asks for a full sync
             values = dict(zip(names, flds.split("\x1f"), strict=True))
             if known := by_guid.get(guid):
-                for name, value in values.items():
-                    known["fields"][name]["value"] = _nfc(value)
-                known["tags"], known["mod"] = tags.split(), self.clock
+                if mod > known["mod"]:
+                    for name, value in values.items():
+                        known["fields"][name]["value"] = _nfc(value)
+                    known["tags"], known["mod"] = tags.split(), mod
                 continue
             self._added += 1
             new = self.clock * 1000 + self._added
@@ -420,7 +423,7 @@ class FakeAnki:
                 "deck": deck,
                 "tags": tags.split(),
                 "fields": {name: {"value": _nfc(value), "order": i} for i, (name, value) in enumerate(values.items())},
-                "mod": self.clock,
+                "mod": mod,
                 "studied": False,
             }
             for ord_ in sorted(ord_ for note, _, ord_ in cards if note == nid)[1:]:

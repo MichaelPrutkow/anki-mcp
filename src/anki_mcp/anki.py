@@ -213,10 +213,11 @@ _ODD_SPACE = re.compile(r"[^\S ]")
 
 def search_term(key: str, value: str) -> str:
     """An Anki search like "deck:Math". Quoted and escaped, so spaces, '_' and '*' in the value mean themselves. A
-    no-break space or its like, which no search finds, becomes "_", which stands for any character."""
+    no-break space or its like, which no search finds, becomes "_", which stands for any character. Without a key
+    it finds the value as text in any field."""
     for char in ("\\", '"', "*", "_"):
         value = value.replace(char, "\\" + char)
-    return f'"{key}:{_ODD_SPACE.sub("_", value)}"'
+    return f'"{key + ":" if key else ""}{_ODD_SPACE.sub("_", value)}"'
 
 
 def deck_query(name: str) -> str:
@@ -331,6 +332,11 @@ class NoteType:
     def designed(self) -> bool:
         """Whether it is one of the plugin's own, whatever the user called it since."""
         return self.id in DESIGN_IDS
+
+    @property
+    def written(self) -> tuple[str, ...]:
+        """The fields a card's text fills. In the plugin's note types the number comes from 'id:' in the '##' line."""
+        return tuple(name for name in self.fields if name != "ID") if self.designed else self.fields
 
     @property
     def label(self) -> str:

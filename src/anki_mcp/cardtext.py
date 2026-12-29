@@ -42,11 +42,18 @@ class Card:
 _CARD_START = re.compile(r"^##(?!#)(.*)$")
 _NAME = re.compile(r"^([^:\n]{1,80}?)[ \t]*:[ \t]?(.*)$")
 _FENCE_MARK = re.compile(r"^[ \t]*```")
+_IN_THE_HEAD = {"tag", "tags", "deck", "note type", "id"}  # what belongs into the "##" line, typed as a field
+_FENCE_AFTER_NAME = re.compile(r"^[^:\n`]{1,80}?:[ \t]?```[\w+#-]*[ \t]*$")  # "Front: ```python"
 # What stands after "##" -> the name of the note type and its fields, or what is wrong.
 Fields = Callable[[str], tuple[str, Sequence[str]] | str]
 
 
 Block = tuple[int, str, list[tuple[int, str]]]  # the line of a card's "##", what follows it, the lines below
+
+
+def _turns(line: str, fenced: bool) -> bool:
+    """Whether a code block begins or ends in this line. One may begin right after the name of a field."""
+    return bool(_FENCE_MARK.match(line) or not fenced and _FENCE_AFTER_NAME.match(line))
 
 
 def blocks(text: str, preamble: bool = False) -> tuple[list[Block], list[str]]:
@@ -68,7 +75,7 @@ def blocks(text: str, preamble: bool = False) -> tuple[list[Block], list[str]]:
             problems.append(
                 f"line {number}: text before the first card. Each card starts with '## basic' or '## cloze'"
             )
-        if _FENCE_MARK.match(line):
+        if _turns(line, fenced):
             fenced = not fenced
     if not found and not problems:
         problems.append("no card. Each card starts with a line '## basic' or '## cloze'")
@@ -108,19 +115,21 @@ def body(
     """Fill the fields of a card from the lines below its "##". Returns what is wrong.
 
     'names' are the fields of its note type, 'called' is its name. A field runs until the next field name or the
-    next card. 'known' are names that look like fields and are none here, such as Explain for a note type without
-    it: Claude gets to hear of them instead of finding the line inside the field before.
+    next card, and a line in it that begins with a space is content, whatever it looks like. 'known' are names that
+    look like fields and are none here, such as Explain for a note type without it: Claude gets to hear of them
+    instead of finding the line inside the field before.
     """
     has = f"{called or 'The card'} has: {', '.join(names)}"
     lookup = {name.lower(): name for name in names}
     author = {name.lower(): name for name in FOR_THE_AUTHOR if name.lower() not in lookup}
     elsewhere = {name.lower() for name in known} - set(lookup)
-    other = elsewhere | {"tag", "tags", "deck", "note type", "id"}
+    other = elsewhere | _IN_THE_HEAD
     problems: list[str] = []
     current: tuple[dict[str, str], str] | None = None
     fenced = False
     for number, line in lines:
-        m = None if fenced else _NAME.match(line)
+        content = fenced or (current is not None and line[:1].isspace())
+        m = None if content else _NAME.match(line)
         word = m[1].strip().lower() if m else ""
         if m and (word in lookup or word in author):
             target = card.fields if word in lookup else card.notes
@@ -142,7 +151,7 @@ def body(
         elif line.strip():
             problems.append(f"line {number} is not 'Field: content'. {has}")
             break
-        if _FENCE_MARK.match(line):
+        if _turns(line, fenced):
             fenced = not fenced
     card.fields = {name: text.strip("\n").rstrip() for name, text in card.fields.items() if text.strip()}
     card.notes = {name: text.strip() for name, text in card.notes.items() if text.strip()}
@@ -172,14 +181,30 @@ def read_cards(text: str, fields_of: Fields, preamble: bool = False) -> tuple[li
 PLUGIN_FIELDS = ("Front", "Text", "Back", "Explain", "Context", "Gloss", "Source")
 
 
-def write_card(card: Card) -> str:
-    """A card as the text that read_cards() reads."""
+def _as_content(text: str, names: Sequence[str]) -> str:
+    """The text of a field for a file: a line that would be read as a new card or as a field gets a space in
+    front, which no card shows."""
+    taken = {name.lower() for name in (*names, *PLUGIN_FIELDS, *FOR_THE_AUTHOR)} | _IN_THE_HEAD
+    lines, fenced = text.split("\n"), False
+    for i, line in enumerate(lines):
+        m = None if fenced or not i or line[:1].isspace() else _NAME.match(line)
+        word = m[1].strip().lower() if m else ""
+        if i and not fenced and (_CARD_START.match(line) or m and (word in taken or _misnamed(word, names))):
+            lines[i] = " " + line
+        if _FENCE_MARK.match(line):  # in the first line too: there it stands right after the field's name
+            fenced = not fenced
+    return "\n".join(lines)
+
+
+def write_card(card: Card, names: Sequence[str] = ()) -> str:
+    """A card as the text that read_cards() reads. 'names' are the fields of its note type, also the empty ones."""
     top = [card.kind]
     top += [f"id: {card.id}"] if card.id else [f"nid: {card.nid}"] if card.nid else []
     top += [f"deck: {card.deck}"] if card.deck else []
     top += [f"tags: {' '.join(card.tags)}"] if card.tags else []
     lines = ["## " + " | ".join(top)]
-    lines += [f"{name}: {text}" for name, text in (card.fields | card.notes).items()]
+    names = (*names, *card.fields)
+    lines += [f"{name}: {_as_content(text, names)}" for name, text in (card.fields | card.notes).items()]
     return "\n".join(lines)
 
 
@@ -600,10 +625,25 @@ def to_text(value: str) -> str:
     return text
 
 
+_INDENT = "\ue0fe"  # stands for a space that a code block begins a line with, while two fields are compared
+_PRE_BLOCK = re.compile(r"<pre\b[^>]*>(.*?)</pre>", re.DOTALL | re.IGNORECASE)
+_RENAMED = re.compile(r'(<img\b[^>]*?\bsrc="[^"]*?)-[0-9a-f]{40}(\.\w+")')
+
+
+def _code_as_shown(m: re.Match[str]) -> str:
+    """A code block as its lines with their indentation. Its colours and the spelling of its tags do not count:
+    the plugin colours a block by itself."""
+    inner = _BREAK.sub("\n", m[1].replace("&nbsp;", " ").replace("\u00a0", " ").replace("\r\n", "\n"))
+    inner = re.sub(r"</?(?!(?:b|mark)\b)[a-zA-Z][^>]*>", "", inner)
+    lines = [re.sub(r"^ +", lambda s: _INDENT * len(s[0]), line.rstrip()) for line in inner.strip("\n").split("\n")]
+    return "<pre>" + "<br>".join(lines) + "</pre>"
+
+
 def _same(value: str) -> str:
     """HTML without what never shows: how a line break or a quote is spelled, the kind of a space, <strong> for
     <b>, the language a code block is marked with (cards made before the plugin had the design carry none)."""
-    value = _lines(value.replace("&nbsp;", "\u00a0"), "<br>")
+    value = re.sub(r"<(/?)strong\b[^>]*>", r"<\1b>", value)  # also in code, where the next step keeps <b>
+    value = _lines(_PRE_BLOCK.sub(_code_as_shown, value).replace("&nbsp;", "\u00a0"), "<br>")
     value = re.sub(r"<(/?)strong\b[^>]*>", r"<\1b>", re.sub(r"<(/?)em\b[^>]*>", r"<\1i>", value))
     value = value.replace("&quot;", '"').replace("&#39;", "'").replace("&#x27;", "'")
     value = re.sub(r'<pre class="code lang-[a-z0-9]+">', '<pre class="code">', value)
@@ -616,6 +656,12 @@ def _same(value: str) -> str:
 def faithful(value: str) -> bool:
     """Whether a field can be read as text and written again without a visible change."""
     return _same(to_html(to_text(value))) == _same(value)
+
+
+def alike(one: str, in_anki: str) -> bool:
+    """Whether a field shows the same as what Anki has for it. Anki gives a picture a longer name when a package
+    brings another one under a name it has: that is still the picture of the card."""
+    return _same(one) == _same(_RENAMED.sub(r"\1\2", in_anki))
 
 
 # --- counting --------------------------------------------------------------------------------------------------------

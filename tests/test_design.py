@@ -5,7 +5,6 @@ import json
 import re
 from pathlib import Path
 
-import httpx
 import pytest
 from fake_anki import STOCK_CSS, FakeAnki
 from helpers import BASIC, BOTH_PROTOCOLS, Dialog, batch_id, call, draft_id, fails
@@ -44,21 +43,6 @@ def note_types(anki: FakeAnki) -> dict[str, int]:
 
 def fields(anki: FakeAnki, nid: int) -> dict[str, str]:
     return {name: field["value"] for name, field in anki.notes[nid]["fields"].items() if field["value"]}
-
-
-@pytest.fixture
-def camera(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Takes the pictures of the preview without a browser. Holds the pages it was shown."""
-    pages: list[str] = []
-
-    def photograph(document: str, target: Path, columns: int = 3, scale: int = 1) -> list[str]:
-        pages.append(document)
-        Image.new("RGB", (60, 40), "white").save(target)
-        return ["#1: code is too wide"] if "far too wide" in document else []
-
-    monkeypatch.setattr(preview, "photograph", photograph)
-    monkeypatch.setattr(preview, "engine", lambda: "a browser")
-    return pages
 
 
 def texts(result) -> str:
@@ -224,19 +208,6 @@ async def test_a_number_of_the_server_goes_into_the_id_field(client: Client, ank
     assert re.fullmatch(r'<div class="kartennr"[^>]*>#1</div>', fields(anki, first)["ID"])
     assert "kartennr" not in fields(anki, first)["Front"]
     assert fields(anki, second)["ID"] == "01-02"  # a card with a number of its own keeps it
-
-
-@pytest.fixture
-def no_anki(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("nobody there", request=request)
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(refuse), **kwargs)
-    )
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("ANKI_CONNECT_URL", "http://anki.example:8765")  # not this computer: nothing to start
 
 
 async def test_without_anki_cards_are_drafted_and_shown_but_not_committed(no_anki: None, camera: list[str]) -> None:

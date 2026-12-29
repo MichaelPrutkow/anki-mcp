@@ -1189,6 +1189,248 @@
    }
   },
   {
+   "name": "undo",
+   "title": "Undo a batch",
+   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history. Call it without a batch id to find the id of an earlier change.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
+   "inputSchema": {
+    "properties": {
+     "batch_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "As the tool that made the change returned it, e.g. '1a2b3c4d'. Without it nothing changes and the latest batches are listed"
+     },
+     "force": {
+      "default": false,
+      "description": "Also undo what the user studied or edited since: a commit's notes are deleted with their review history, changed notes get their old text back. Ask the user first",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "deck_check",
+   "title": "Check a deck kept in card files",
+   "description": "Read a deck that is kept in card files, check every card against the card rules and the cards against each\nother, and compare them with Anki: which cards are new, changed in a file, changed by the user in Anki, deleted\nthere or gone from the files. Changes nothing, neither in Anki nor in the files.\n\nAlso writes a page with all cards for the user to open. Errors have to be fixed in the files first; deck_apply\nbrings the rest into Anki once the user has seen the numbers. Without Anki it still checks the cards, and\ndeck_export packs them into a file.",
+   "inputSchema": {
+    "properties": {
+     "path": {
+      "description": "The folder with the card files (one .md file per chapter) or a single card file, as an absolute path",
+      "type": "string"
+     },
+     "deck": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The deck the cards go into, by its full name. Needed the first time, remembered next to the files afterwards"
+     },
+     "preview_cards": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Cards to show as pictures: numbers like '01-07', ranges like '01-01:01-30', 'changed' for the new and changed ones, 'all'. Thirty cards fit into one call"
+     },
+     "night": {
+      "default": false,
+      "description": "The pictures in dark mode",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "deck_apply",
+   "title": "Bring a deck's card files into Anki",
+   "description": "Bring what deck_check found into Anki, after the user has seen its numbers and agreed: new cards are added in\nthe order of the files, cards changed in a file are updated, and every card keeps its review history. What the\nuser changed in Anki is never overwritten: it goes into the file, and a card changed on both sides waits until\nuse_file or use_anki names it.\n\nMakes a backup of the deck with its review history first and reads every note back afterwards. Returns batch ids\nfor undo.",
+   "inputSchema": {
+    "properties": {
+     "path": {
+      "description": "The folder with the card files (one .md file per chapter) or a single card file, as an absolute path",
+      "type": "string"
+     },
+     "deck": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The deck the cards go into, by its full name. Needed the first time, remembered next to the files afterwards"
+     },
+     "use_file": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Numbers of cards whose text in the file wins over what Anki has: cards changed on both sides, and cards deleted in Anki that the user wants back. Only after the user decided"
+     },
+     "use_anki": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Numbers of cards changed on both sides whose version in Anki wins and goes into the file"
+     },
+     "removed": {
+      "default": "ask",
+      "description": "What happens to cards that left the files and are still in Anki, once the user decided: 'suspend' them, 'delete' them, or 'keep' them in Anki for good. 'ask' leaves them and lists them again",
+      "enum": [
+       "ask",
+       "keep",
+       "suspend",
+       "delete"
+      ],
+      "type": "string"
+     },
+     "confirm": {
+      "default": true,
+      "description": "false only when the user said to bring the cards in without asking. Otherwise their client asks them once more in a dialog",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "deck_export",
+   "title": "Write a deck to a file",
+   "description": "Write cards into an .apkg file that Anki opens on a phone or a computer, also where no Anki is running: from\ncard files, from a draft, or a deck that is in Anki. Opening the file adds the cards; a later file from the same\ncard files updates them and keeps their review history.\n\nWith format='text' a deck from Anki is written as card files instead, so that an old deck can be kept in files\nand changed with deck_check and deck_apply.",
+   "inputSchema": {
+    "properties": {
+     "to": {
+      "description": "What to write: an absolute path that ends in .apkg, or with format='text' a new folder",
+      "type": "string"
+     },
+     "cards": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Pack these card files: the folder or file that deck_check reads"
+     },
+     "draft_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Or pack the cards of this draft"
+     },
+     "deck": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Or write this deck from Anki, by its full name. With cards: the deck they go into, as in deck_check"
+     },
+     "format": {
+      "default": "apkg",
+      "description": "text: write a deck from Anki as card files, to keep it in files from now on",
+      "enum": [
+       "apkg",
+       "text"
+      ],
+      "type": "string"
+     },
+     "review_history": {
+      "default": false,
+      "description": "A deck from Anki with its review history, as a backup",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "to"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "stats",
    "title": "Study statistics",
    "description": "How the collection is doing, and the notes the user struggles with most.\n\nHealth: card counts, reviews per day, true retention.\nWeak notes: those the user flagged red, then by again rate, lapses and FSRS difficulty, with flags that hint\nat the cause: LONG_QUESTION, LONG_ANSWER, LIST_LIKE, YES_NO and MANY_CLOZES from the card rules, SLOW, LEECH,\nFLAGGED from the reviews.",
@@ -1218,39 +1460,6 @@
    "annotations": {
     "readOnlyHint": true,
     "destructiveHint": false,
-    "idempotentHint": true,
-    "openWorldHint": false
-   }
-  },
-  {
-   "name": "undo",
-   "title": "Undo a batch",
-   "description": "Revert a draft_commit, update_notes, organize_notes, delete_notes, number_cards or math_css by its batch\nid: added notes are deleted, changed fields, tags, decks and styling restored, deleted notes added back\nwithout their review history. Call it without a batch id to find the id of an earlier change.\n\nNotes the user studied or edited since are left alone and listed. With force=true the user confirms in a\ndialog where their client can show one.",
-   "inputSchema": {
-    "properties": {
-     "batch_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "description": "As the tool that made the change returned it, e.g. '1a2b3c4d'. Without it nothing changes and the latest batches are listed"
-     },
-     "force": {
-      "default": false,
-      "description": "Also undo what the user studied or edited since: a commit's notes are deleted with their review history, changed notes get their old text back. Ask the user first",
-      "type": "boolean"
-     }
-    },
-    "type": "object"
-   },
-   "annotations": {
-    "readOnlyHint": false,
-    "destructiveHint": true,
     "idempotentHint": true,
     "openWorldHint": false
    }

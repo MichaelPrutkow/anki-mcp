@@ -608,7 +608,8 @@ def _described(batch: list[dict[str, Any]]) -> str:
     if (kind := entry["kind"]) == "commit":
         # By id: where a dialog makes draft_commit start again, what it logged before the question is there twice.
         created = {_id(note): note for one in batch for note in one.get("created", [])}
-        what = f"draft_commit added {_named([*created.values()], 'fields')}" if created else "draft_commit was cut off"
+        by = entry.get("by", "draft_commit")
+        what = f"{by} added {_named([*created.values()], 'fields')}" if created else f"{by} was cut off"
     elif kind == "delete":
         what = f"deleted {_named(entry['deleted'], 'fields')}"
     elif kind == "styling" and entry.get("by") == "card_design":
@@ -627,7 +628,8 @@ def _described(batch: list[dict[str, Any]]) -> str:
             parts.append(f"{verb} {count(len(entry['suspended']), 'card')}")
         what = ", ".join(parts)
     else:
-        verb = "changed numbers of" if entry.get("by") == "number_cards" else "changed"
+        by = {"number_cards": "changed numbers of", "deck_apply": "deck_apply changed"}
+        verb = by.get(entry.get("by", ""), "changed")
         what = f"{verb} {_named(entry['updated'], 'after')}"
     return f"undo of {entry['undo_of']}: {what}" if "undo_of" in entry else what
 
