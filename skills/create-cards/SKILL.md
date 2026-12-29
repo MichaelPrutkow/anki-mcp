@@ -1,179 +1,120 @@
 ---
 name: create-cards
-description: Writes Anki flashcards from study material (lecture notes, slides, PDFs, papers, past exams, YouTube videos or the conversation itself) and adds them to the user's Anki collection once the user approves them in the chat. Use whenever the user wants flashcards, Anki cards, cloze cards or a new deck, in any language (Karteikarten, Lernkarten). Contains the card-writing rules, the HTML, LaTeX and cloze formatting Anki needs, and the draft, approve, commit workflow.
+description: Writes Anki flashcards from study material (lecture notes, slides, PDFs, papers, past exams, code, YouTube videos or the conversation itself), checks them, shows how they look on a phone and adds them to the user's Anki collection once the user approves, or builds an .apkg file where Anki cannot be reached. Use whenever the user wants flashcards, Anki cards, cloze cards or a new deck, in any language (Karteikarten, Lernkarten). Holds the rules for good cards, the text format and the approval workflow.
 ---
 
 # Creating Anki cards
 
-The user will review these cards for years. A weak card costs more than a missing one: it wastes review time every day and trains the wrong thing. Write fewer cards than you are tempted to, and make each one count.
+The learner meets each card on a phone, weeks later, in random order, without paper and with five to ten seconds to spare. A good card makes them recall one idea, shows at a glance whether they were right, and gives the reason right after. They will see it dozens of times, so a weak card costs more than a missing one.
+
+## What a good card looks like
+
+Five cards from five subjects. They show the range, they are not a template: let the material decide the form.
+
+```
+## basic | tags: why
+Front: Binary search needs a sorted array. What goes wrong on an unsorted one?
+Back: **It can throw away the half with the target.** One comparison only says something about a whole half if the values are in order.
+Explain: Search 5 in `[7, 3, 9, 1, 5]`. The middle value is 9, and 5 is smaller, so the search goes left. But 5 is at the right end.
+
+## basic | tags: trap
+Front: "The p-value is 0.03, so there is a 3 % chance that the null hypothesis is true." What is wrong with this?
+Back: **It assumes the null hypothesis, it does not rate it.** 0.03 is the chance of data at least this extreme if the null hypothesis holds.
+
+## basic | tags: compare
+Front: One red blood cell lies in pure water, another in strong salt water. What happens to each?
+Back: **Water: it swells and bursts. Salt: it shrinks.** Water moves to the side with more dissolved particles.
+
+## basic | tags: first-step
+Front: You integrate $\int x\,e^{x}\,dx$ by parts. Which factor do you differentiate, and why?
+Back: **$x$, because it becomes 1.** What is left is $\int e^{x}\,dx$, and that one you know.
+
+## cloze | tags: formula
+Text: Bayes: $P(A \mid B) = \dfrac{ {{c1::P(B \mid A)}} \; P(A) }{ {{c2::P(B)}} }$
+Back: $P(A)$ is what you believed before you knew about $B$.
+```
+
+`examples.md` in this folder has eighteen, one for every kind of card.
+
+- **Front** gives the situation in a few words, then asks one question.
+- **Back** starts with the answer in bold, which the card shows in blue: the few words that would earn the point, often three to seven. One sentence with the reason follows.
+- **Explain** sits behind a button, for someone who just got the card wrong: an example, the longer reason, the usual mistake. Many cards need none. What has to be known never stands only there, because most learners will not open it.
+- **Context** is a small grey line under the question for what is given: a schema, a unit, the language of the answer.
+- **Gloss** spells out one rare abbreviation: `(TTL = time to live)`.
+- **Source** is stored with the note and not shown.
+
+Aim for about 20 words on the front and 20 on the back.
+
+## What to ask
+
+Work backward from where the knowledge will be needed: past exams, exercises and the user's own mistakes first, then the source. For each topic, settle three things before writing: what has to be known, how it gets asked, and what people get wrong. For every card you should be able to say what the learner loses without it. "It was on the slide" is no answer, and then there is no card. Motivation, history and connecting prose rarely have one.
+
+Mix three layers. At least a third of the cards ask for principles (why it works, what breaks without it), because these carry over to questions nobody has seen yet. The others are tools (a formula, a first step) and traps (the plausible wrong claim, the twin it gets confused with). Put the idea before the formula and the formula before the trap: Anki shows new cards in the order you send them.
+
+| The learner should | Ask for |
+|---|---|
+| understand something | what goes wrong without it, or what changes if one thing changes |
+| avoid a mistake | the error in a plausible claim or in faulty code |
+| tell two things apart | both, in the same situation |
+| carry out a procedure | the next step or the one decision that matters, never the whole procedure |
+| use a formula | a one-step case with friendly numbers, or the formula with one part missing |
+| diagnose or read something | what a symptom, a curve, an output or a case points to |
+| know a term | the term that fits a situation |
+| know a list | each item on a card of its own, through a situation that only this item fits |
+| use a word or a grammar form | a sentence in which only this one fits |
+
+A theorem is more than its statement. Good questions are what breaks when a hypothesis is dropped (with a counterexample), the one idea the proof turns on, a step that is not obvious, what it means geometrically, and whether the converse holds. "Give an example, or say why there is none" tests the edge of a theory better than any definition.
+
+## Rules for every card
+
+1. **One idea.** Anki schedules a card as a whole, so what can be forgotten separately gets a card of its own.
+2. **Exactly one answer.** The question says what it wants: a term, a number, a reason, a line of code. Someone who knows the subject but not the chapter has to arrive at your answer and at no other.
+3. **It stands alone.** No "as above", no paper, at most two easy steps of arithmetic. The first words say what the card is about.
+4. **No lists.** Whoever knows two of three items fails the card and repeats all three. If the order is the content, ask what comes next.
+5. **The question gives nothing away.** Yes/no and either/or questions are guessed right half the time, and "how many times" already says that it is more than once. A neighbouring card, the title of a picture or its file name can give an answer away too.
+6. **Gaps are the exception.** They suit a formula with one part missing or a sentence in a foreign language. In ordinary prose the learner soon recognises the sentence instead of recalling the fact.
+7. **One word for one thing,** the word the course uses. With a synonym the learner starts looking for a difference that is not there.
+8. **Plain short sentences in the language of the source,** unless the user asks for another one, the way you would explain it to a friend. Never a sentence copied from the source: it trains recognition of the wording.
+9. **No traces of the source on the card:** no slide, exam, points or lecturer. They go into `Source`.
+10. **Only what is true.** Add nothing the source does not support. Compute what can be computed and run what can be run, because slides and sample solutions contain errors. If the source is wrong, put the right version on the card and tell the user.
+
+Make a picture when the idea is in it: a tree, a curve, a circuit, a before and after, anything the exam shows as a drawing. Look for these few places on your own and leave the other cards as text. The figure in the slides or a past exam is often the right one, so cut it out before you draw. Read the `visuals` skill first.
 
 ## Workflow
 
-If `overview` and the other anki tools are not among your tools, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
+1. **Look around.** Call `overview` once per conversation and use its deck names exactly. Check with `search_notes` what the deck already has on the topic. Read a YouTube video with `youtube_transcript`. If the tools are missing or Anki cannot be reached, see "Without Anki" below.
+2. **Write the cards** as `cards_text`. Read `formats.md` before the first card with a formula, code, a table or a gap. With more than about 30 cards, write ten, go through steps 3 to 6 with them and write the rest once the user likes them. Beyond about 50, keep them in files as `big-decks.md` describes. For a whole course, tell the user about `/anki:exam-prep`.
+3. **Call `draft_add`.** It turns the text into Anki's format, checks it and keeps it in a draft. Nothing reaches Anki yet. After errors nothing was added: fix them and send all cards again. Decide on every hint: fix it with `draft_edit`, or leave it because the card is better that way.
+4. **Read them as the learner.** Take the fronts alone, in mixed order, and answer each one. Where your first answer is not the one on the back, or a second answer could be defended, the question is at fault: add the words that pin it down. Then cut words, and drop the weakest tenth of the cards.
+5. **Call `draft_preview` and look at the pictures.** Fix what is cut off, crowded or hard to read. The text alone does not show it.
+6. **Show the cards** in the chat, every card with all its fields, word for word as the tool returned them, because the user approves the exact text. Add where the preview page is, and say in one sentence what you left out on purpose. Then ask whether to add them or what to change.
+7. **Apply changes** with `draft_edit`, only the fields that change, and show those cards again.
+8. **Call `draft_commit` after the user has said yes.** Pass `cards` if they approved only some. If their client asks once more and they decline there, nothing was added: ask what to change and do not call it again on your own. Report in one or two sentences how many cards went where, and the batch id that `undo` takes. If they study on a phone, offer `sync`.
 
-1. **Read the source** and decide what is worth remembering (see below). Read a YouTube video with `youtube_transcript`.
-2. **Call `overview`** once per conversation. Use deck names and field names exactly as it lists them. If the target deck already has cards on the topic, check with `search_notes` so you do not write the same card in other words; `draft_add` flags only cards that read almost like an existing one.
-3. **Write the cards** by the rules below, then go through the checklist at the end. Rewrite or drop every card that fails. Then do a picture pass (see "Pictures: look for them, don't spam them" below): make the pictures for the few cards that need one first, so those cards go into the draft with them. Cards with formulas: read `math.md` in this skill's folder first.
-4. **Call `draft_add`** with up to 50 cards; for more, call it again with the returned `draft_id`. It checks the cards against Anki and keeps them in a draft. Nothing reaches Anki yet.
-   - Cards with LaTeX go in as `cards_text`, plain text that keeps every backslash as you type it.
-   - Tags given to `draft_add` go on the cards of that call, and a new draft gives them to its later cards too.
-   - If it reports errors, nothing was added. Fix them and send all cards again.
-   - If it reports repairs, nothing is left to do: it put back backslashes that JSON swallowed and escaped a `<`.
-   - If it reports formatting warnings or rule hints, fix the real ones with `draft_edit`. `replace` changes all cards at once.
-   - If it lists cards about something usually drawn, add the picture for every one the lecture or exam shows as a drawing.
-5. **Show the cards** to the user in the chat: every card with all its fields, word for word as `draft_add` returned them, one block per card with its number. Do not summarize, shorten or paraphrase them; the user approves the exact text. Pictures appear as `[image: name.png]`: say once which folder they are in, so the user can open them. If you left out parts of the source on purpose, say which in one sentence. Then ask whether to add the cards or what to change.
-6. **Apply the user's changes** with `draft_edit`: the card number and only the fields that change, or `remove` for a rejected card. Show the changed cards again.
-7. **Call `draft_commit`** only after the user has said yes. Pass `cards` if they approved only some. Their client may ask them once more in a dialog; if they decline there, nothing was added: ask what to change and do not call it again on your own. Then report in one or two sentences how many cards went into which deck, and the batch id: `undo` with it removes them again. If the user studies on their phone, offer `sync`.
+**The card design.** New cards use the plugin's two note types, `Basic (Explain)` and `Cloze (Explain)`. While `draft_add` says that Anki does not have them yet, the user has not seen the design: with the cards in step 6, tell them in one sentence that new cards will look like the preview page, that adding them brings the two note types into Anki, and that their existing cards stay as they are. If they would rather keep their own note types, call `card_design` with `use="own"`, send the cards again, and do not offer it a second time.
 
-**When the user says to add the cards without seeing them** ("commit them directly", "einfach direkt committen"), that is their approval for this request: call `draft_add` with `echo=false`, so the cards do not come back as text, fix every error and every real warning it reports, then call `draft_commit` right away with `confirm=false`, so no dialog asks them again. Skip steps 5 and 6 and report as in step 7. Mention anything you could not fix. Without such words, always show the cards first and leave `confirm` at its default.
+**If the user says to add the cards without seeing them** ("commit them directly", "einfach direkt committen"), that is their approval for this request. Call `draft_add` with `echo=false`, do steps 3 to 5, then call `draft_commit` with `confirm=false` and report as in step 8, with anything you could not fix. Without such words, always show the cards first and leave `confirm` at its default.
 
-Drafts are kept on the user's computer for 14 days. `draft_show` without an id lists them, so a draft can be continued in a later chat.
+Drafts are kept for 14 days. `draft_show` without an id lists them, so a draft can be continued in a later chat.
 
-## Pictures: look for them, don't spam them
+## Without Anki
 
-Do not wait for the user to ask for pictures. After writing the cards, go through the source once more and look for the few places where a picture is the better card. A picture earns its place when:
+In a cloud session, or when Anki is closed, the cards can still be written, checked and previewed. If `overview` and the other anki tools are missing, call `get_device_info` (search for it if it is not loaded) and search for the anki tools again. If they are still missing, follow step 1 of the `check-setup` skill.
 
-- the exam asks about a specific diagram, or past exams show one (a graph traversal, an automaton, a labelled anatomy figure, a circuit, a plot),
-- the topic can't really be understood without seeing it (a geometric meaning, a data structure mid-operation, a pathway),
-- the lecture figure is the thing to remember and describing it in words would be worse.
+When the cards are approved, call `deck_export` with `format="apkg"` and give the user the file. They open it on their phone or computer and choose Anki. A later file made from the same cards updates them and keeps their progress, so keep the card file as well.
 
-Most cards stay text, and a lecture usually needs only a few picture cards. Don't add one just to decorate or to fill a quota. But when the exam would show it as a picture, or the picture clearly makes the card better, go for it; a good picture card is worth more than another text card.
+## The text format
 
-The right picture often already exists in the slides or a past exam. Then cut it out with `pdf_figures` and `stage_image` instead of drawing your own. That's cheaper and usually better, and it matches what the user will see in the exam. Draw it yourself (Graphviz, matplotlib) when nothing usable exists or you need a front and back version. These are guidelines, not hard rules: use your judgment, and an exception is fine when it serves the card.
+| Write | The card shows |
+|---|---|
+| `**x**` | bold, on the back in blue as the answer |
+| `*x*`, `==x==` | italic, marked |
+| `` `x` `` | code in a line |
+| a fence with a language, such as ` ```python ` | a block of coloured code, 40 characters wide on a phone |
+| `$x^2$`, `$$x^2$$` | a formula in the line, on its own line |
+| `\| a \| b \|` with a line `\|---\|---\|` | a table, up to five columns |
+| `- x` | a list |
+| `![](name.png)` | a picture from the image tools |
+| `{{c1::x}}` | a gap, in the `Text` of a `cloze` card |
 
-If you added pictures on your own, mention it in one sentence when you show the cards, so the user can drop any they don't want. Read the `visuals` skill before making one. A PDF with figures is a hint to call `pdf_figures` on its pages.
-
-## What deserves a card
-
-Definitions that are used later, theorem statements and the hypotheses they depend on, the key idea of a proof, counterexamples, the reasoning behind solutions to exam-style exercises, and anything that has to be recalled without looking it up. Skip motivation, history and connecting prose.
-
-## Rules
-
-Write the cards in the language of the source unless the user asks for another one. Mathematical notation stays in LaTeX in every language.
-
-1. **One fact per card.** If the answer contains an "and", it is usually two cards.
-2. **Never ask for a set or a list.** "Name the axioms of a vector space" is not a card. Break it into cloze deletions, so each part is retrieved on its own.
-3. **No yes/no questions.** Ask for the reason, the consequence or the mechanism instead.
-4. **Exactly one correct answer.** If a second answer is defensible, the question is underspecified: add the qualifier that pins it down.
-5. **The answer is retrieved, not inferred.** If the question already contains enough to guess it, the card teaches nothing.
-6. **Keep the answer minimal.** A phrase is usually right, a paragraph is always wrong.
-7. **Never copy a sentence verbatim from the source.** A copied sentence trains recognition of the wording instead of the content.
-8. **Give the question the context it needs, and no more.** Cards in one deck interfere with each other; a short qualifier ("in finite dimension", "for a symmetric matrix") prevents that.
-9. **Redundancy is fine.** The same fact asked from two directions, or a concept approached once through its definition and once through an example, are two legitimate cards.
-10. **Add no facts the source does not support.** If the source is unclear, leave that part out and tell the user.
-
-## Theorems, proofs and definitions
-
-For a theorem or a proof, write candidates from these angles and keep the ones that carry weight:
-
-- Statement: what does it assert?
-- Hypotheses: what does it require?
-- Necessity: what breaks if a hypothesis is dropped? Best answered with a counterexample.
-- Key idea: the one or two ideas the proof turns on.
-- Single step: one non-obvious step of the proof, asked on its own.
-- Interpretation: what it means geometrically or intuitively.
-- Boundary: where it fails, and why.
-- Converse: state it, and whether it holds.
-
-For a definition:
-
-- The definition, asked from the name.
-- The name, asked from the definition.
-- One minimal example and one minimal non-example.
-
-Prefer cards that let the student rebuild the idea over cards that test recitation.
-
-## Wording
-
-Answers should read like a person wrote them in a hurry, not like an encyclopedia.
-
-- No em dashes. Use a comma, a colon or two sentences.
-- No "not just X, but Y" and no "it's not about X, it's about Y". Say what it is.
-- No puffery ("spielt eine zentrale Rolle", "ist von grundlegender Bedeutung", "plays a crucial role"). If it matters, say what it does.
-- No vague clause tacked onto a fact ("..., which underlines the importance of ..."). Cut it.
-- No phantom attribution ("some argue", "manche argumentieren"). Either the source says it or it does not go on the card.
-- No bold term followed by a colon that restates it.
-- No forced triplets when two items carry the fact.
-- Bold at most one phrase per card, and only the thing being tested.
-
-## Formatting
-
-Fields are HTML. These are not style preferences, they are what Anki actually renders.
-
-**Math**
-- Inline `\(...\)`, display `\[...\]`. Never `$...$`, `[latex]` or `[$]`: they do not render, or only on desktop with LaTeX installed.
-- Every mathematical symbol goes inside `\(...\)`, single letters and subscripts included: `\(D_{C,B}\)`, not `D_{C,B}`. Outside the delimiters LaTeX shows up as literal characters, braces and all.
-- Inside math write `\lt` and `\gt` instead of `<` and `>`. A literal `<` is read as the start of an HTML tag before MathJax sees it; the tools escape one they find.
-- Only macros MathJax knows render: `\land`, not `\and`; `\mathbb{R}`, not `\R`. `draft_add` names every unknown one. Chemistry works with mhchem: `\(\ce{H2O}\)`.
-
-**Text**
-- Outside math, escape `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`.
-- Line breaks are `<br>`, also inside a formula.
-- Markdown shows up as typed: write `<b>` instead of `**`, and `<code>` instead of backticks.
-- Allowed HTML: `<br> <b> <i> <ul> <li> <pre> <code> <img>`, nothing else. Anki's editor rewrites more complex markup.
-- Code goes into `<pre><code>...</code></pre>`, without syntax highlighting.
-- Pictures are `<img src="name.png">` tags from the image tools (see the `visuals` skill).
-
-**Cloze**
-- `{{c1::hidden text}}`. Each number becomes one card; the same number used twice hides both parts on one card.
-- `{{c1::hidden text::hint}}` shows the hint in the gap. Use it when the bare gap would be ambiguous.
-- A `::` that belongs to the hidden text itself, as in C++, is `:<!-- -->:`. Otherwise everything after it becomes the hint.
-- Cloze deletions need the Cloze note type, and a cloze note without any `{{c1::...}}` is rejected.
-- LaTeX braces collide with the cloze syntax: `{{c1::\frac{1}{2}}}` ends in three braces and breaks. Put a space before closing braces that do not end the cloze: `{{c1::\frac{1}{2} }}`.
-
-**Note type**
-- Cloze for facts inside a sentence, for enumerations broken into gaps, and for formulas where one part is the target.
-- Basic for a real question with a separate answer.
-- Each card in `draft_add` can set its own `note_type`, so Basic and Cloze cards can share one draft.
-
-## Examples
-
-**Enumeration**
-- Bad: Front "Welche Eigenschaften hat eine Äquivalenzrelation?", Back "reflexiv, symmetrisch, transitiv"
-- Why: one card holding three items. Some days two of three come back and the card is marked wrong for a partial success.
-- Good: Cloze "Eine Äquivalenzrelation ist {{c1::reflexiv}}, {{c2::symmetrisch}} und {{c3::transitiv}}."
-- Why: three independent retrievals, each on its own schedule.
-
-**Yes/no**
-- Bad: Front "Ist jede orthogonale Matrix invertierbar?", Back "Ja"
-- Why: a coin flip is right half the time. Nothing is retrieved.
-- Good: Front "Warum ist jede orthogonale Matrix \(Q\) invertierbar?", Back "Aus \(Q^TQ = I\) folgt: \(Q^T\) ist das Inverse"
-- Why: the reason is what is worth knowing, and it fits in one phrase.
-
-**Too broad**
-- Bad: Front "Was besagt der Spektralsatz?", Back "Eine reelle symmetrische Matrix ist orthogonal diagonalisierbar, ihre Eigenwerte sind reell und Eigenvektoren zu verschiedenen Eigenwerten stehen senkrecht aufeinander."
-- Why: three facts in one answer. It gets marked wrong for missing the third.
-- Good, three cards:
-  1. Front "Spektralsatz (reell): Was gilt für eine symmetrische Matrix \(A\)?", Back "Sie ist orthogonal diagonalisierbar"
-  2. Front "Spektralsatz (reell): Was gilt für die Eigenwerte von \(A = A^T\)?", Back "Sie sind reell"
-  3. Front "Spektralsatz: Warum genügt 'diagonalisierbar' als Voraussetzung nicht?", Back "Erst Symmetrie erzwingt eine orthogonale Eigenbasis"
-- Why: card 3 carries the understanding. It asks why the hypothesis is there.
-
-**Boundary**
-- Good: Front "Gib eine lineare Abbildung \(\mathbb{R}^2 \to \mathbb{R}^2\) an, die injektiv, aber nicht surjektiv ist.", Back "Gibt es nicht: bei gleicher endlicher Dimension sind injektiv und surjektiv äquivalent"
-- Why: an answer of "this cannot exist" tests a boundary of the theory. These cards are among the most valuable and are rarely spelled out in the source.
-
-**Cloze with LaTeX**
-- Good: Cloze "Für eine invertierbare Matrix \(A\) gilt \(A^{-1} = {{c1::\frac{1}{\det A}\operatorname{adj}(A) }}\)"
-- Why: the space before `}}` keeps the braces of `\frac` from ending the cloze.
-
-**Math without delimiters**
-- Bad: Front "D_{C,B}(φ): Welche Basis steht links (C), welche rechts (B)?"
-- Why: the card shows the literal characters `D_{C,B}`, braces included.
-- Good: Front "\(D_{C,B}(\varphi)\): Welche Basis steht links, welche rechts?"
-
-## Checklist before draft_add
-
-Go through every card and act on each point:
-
-- Does the answer hold an "and", a comma-separated list or more than one fact? Split it.
-- Could a reasonable person give a different correct answer? Add the missing context.
-- Can the answer be guessed from the question alone? Rewrite or drop the card.
-- Is a sentence copied verbatim from the source? Rewrite it.
-- Is the answer longer than about fifteen words? Shorten it or split the card.
-- Is every `_`, `^`, `\`, `{` and `}` inside `\(...\)`? A field with such characters and no `\(` is always a bug.
-- Does every `\(` have its `\)`, every `{{c` its `}}`, and is there a space before closing braces inside a cloze?
-- Can the answer be computed or run, a formula, a query or code? Compute or run it: slides and scripts contain errors.
-- Do the field names match the ones `overview` listed?
-
-Dropping half of the first draft is a good outcome, not a failure.
+A card starts with `## basic` or `## cloze`, then optional parts such as `| deck: Biology | tags: why`. A new line is a line break.

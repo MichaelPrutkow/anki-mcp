@@ -159,8 +159,40 @@ def test_gaps_survive_formulas_and_braces() -> None:
     # a brace right after or before a gap's marks would end the gap for Anki
     assert to_html(r"{{c1::$\frac{1}{2}$}}") == r"{{c1::\(\frac{1}{2}\)}}"
     assert to_html(r"${{c1::{a}}}$") == r"\({{c1:: {a} }}\)"
+    assert to_html('d = {{c1::{"k": {}}}}') == 'd = {{c1:: {"k": {} } }}'
+    assert (
+        to_html('```json\n{"a": {"b": {{c1::1}}}}\n```') == '<pre class="code lang-json">{"a": {"b": {{c1::1}}}}</pre>'
+    )
     with pytest.raises(ValueError, match="c1 is never closed"):
         cloze_spans("{{c1::open")
+    assert to_html("{{c1::open") == "{{c1::open"
+
+
+@pytest.mark.parametrize(
+    ("text", "made"),
+    [
+        # in code and in a formula "::" is an operator, and Anki would take the rest for the hint of the gap
+        (
+            "`a::b` and {{c1::`xs[::-1]`::slice}}",
+            '<code class="n">a::b</code> and {{c1::<code class="n">xs[:<!-- -->:-1]</code>::slice}}',
+        ),
+        (
+            "```cpp\ny = {{c1::std::move}}(x);\nxs[::2]\n```",
+            '<pre class="code lang-cpp">y = {{c1::std:<!-- -->:move}}(x);<br>xs[::2]</pre>',
+        ),
+        (
+            "```python\n{{c1::a {{c2::b[::2]}}}}\n```",
+            '<pre class="code lang-python">{{c1::a {{c2::b[:<!-- -->:2]}}}}</pre>',
+        ),
+        ("`{{c1::std::move}}`", '<code class="n">{{c1::std:<!-- -->:move}}</code>'),
+        ("${{c1::a::b}}$", "\\({{c1::a:<!-- -->:b}}\\)"),
+        ("{{c1::Rome::a city}}", "{{c1::Rome::a city}}"),  # in a sentence it is the hint
+        ("{{c1::std:<!-- -->:move}} moves", "{{c1::std:<!-- -->:move}} moves"),  # typed as Anki's manual says
+    ],
+)
+def test_colons_in_the_code_of_a_gap_are_no_hint(text: str, made: str) -> None:
+    assert to_html(text) == made
+    assert to_text(made) == text and faithful(made)
 
 
 def test_every_example_card_reads_back_as_it_was_written() -> None:

@@ -117,6 +117,8 @@ def test_limits_are_hints_in_a_note_type_of_the_users() -> None:
         (basic("Why?", "**x**", Gloss="TTL means time to live"), "Gloss reads like (TTL = time to live)"),
         (cloze("{{c1::a}} {{c2::b}} {{c3::c}} {{c4::d}}"), "4 gaps on one note"),
         (cloze("{{c1::one two three four five six seven eight nine}} x"), "c1 hides 9 words"),
+        (cloze("{{c1::std::move}} casts to an rvalue."), "c1: Anki shows what follows '::' as the hint"),
+        (cloze("{{c1::Outer::Inner::f}} is the full name."), "c1: Anki shows what follows '::' as the hint"),
         (basic("What prints?\n```\n" + "x\n" * 14 + "x\n```", "**x**"), "Front: 15 lines of code, a phone shows 14"),
     ],
 )
@@ -140,6 +142,9 @@ def test_hints_name_the_habit(card: Card, said: str) -> None:
         ),
         cloze("A {{c1::mutex}} lets only {{c2::one thread}} in at a time."),
         cloze("$E = {{c1::mc^2}}$", Back="Mass is energy."),
+        cloze("{{c1::Rome::a city}} is the capital of {{c2::Italy}}."),  # a hint
+        cloze("`{{c1::std::move}}` casts to an rvalue, {{c2::`a::b::c`}} names c."),  # code
+        cloze("{{c1::An outer {{c2::gap::hint}}::hint}} holds an inner one."),
     ],
 )
 def test_good_cards_get_no_finding(card: Card) -> None:

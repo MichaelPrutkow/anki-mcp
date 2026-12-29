@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from anki_mcp.cardtext import Card, bold, cloze_spans, code_blocks, formulas, pictures, plain, words
+from anki_mcp.cardtext import Card, bold, cloze_spans, code_blocks, formulas, pictures, plain, to_html, words
 
 LINE, LINES = 40, 14  # characters and lines of code that fit on a phone
 # Words that are fine, and words from which it is an error. Aim for about 20 on each side.
@@ -190,9 +190,22 @@ def check(
         for _, _, n, hidden in gaps:
             if words(hidden.partition("::")[0]) > GAP:
                 look(f"c{n} hides {words(hidden.partition('::')[0])} words: ask for the part worth recalling")
+        _hints(to_html(question), look)
     if (gloss := card.fields.get("Gloss")) and strict and not re.fullmatch(r"\(.+ = .+\)", gloss):
         look("Gloss reads like (TTL = time to live)")
     return found
+
+
+def _hints(made: str, look: Callable[..., None]) -> None:
+    """A gap whose '::' is rather code than the start of its hint. In code and in formulas the card's HTML has the
+    colons apart already, so what is left stands in a sentence."""
+    for _, _, n, hidden in cloze_spans(made):
+        own = hidden
+        for start, end, _, _ in reversed(cloze_spans(hidden)):
+            own = own[:start] + own[end:]
+        if own.count("::") > 1 or re.search(r"\b(?:std|boost|crate|self|super)::", own):
+            look(f"c{n}: Anki shows what follows '::' as the hint of the gap. Is it code? Then put it in backticks")
+        _hints(hidden, look)
 
 
 def _bare(text: str) -> str:

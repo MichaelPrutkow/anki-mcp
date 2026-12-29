@@ -326,22 +326,31 @@ def cloze_spans(text: str) -> list[tuple[int, int, int, str]]:
 def to_html(text: str) -> str:
     """What the learner sees of a field, as the HTML that Anki stores.
 
-    Formulas, code and cloze marks are put aside as single private-use characters while the rest is escaped and
-    formatted, so no rule ever sees the inside of another one.
+    Formulas, code and the marks of gaps are put aside as single private-use characters while the rest is escaped
+    and formatted, so no rule ever sees the inside of another one.
     """
     kept: list[str] = []
+    opens: set[str] = set()  # the "{{c1::" of every gap, as the character that stands in for it
+    closes: set[str] = set()
 
     def keep(piece: str) -> str:
         kept.append(piece)
         return chr(0xE000 + len(kept) - 1)
 
+    def gaps(text: str) -> str:
+        """Put the marks of every gap aside, also of a gap inside another one."""
+        for start, end, number, hidden in reversed(cloze_spans(text)):
+            first, last = keep(f"{{{{c{number}::"), keep("}}")
+            opens.add(first)
+            closes.add(last)
+            text = text[:start] + first + gaps(hidden) + last + text[end:]
+        return text
+
     text = re.sub(r"[\ue000-\uf8ff]", "", text.replace("\r\n", "\n"))
     try:
-        spans = cloze_spans(text)
+        text = gaps(text)
     except ValueError:  # the check says so; the card shows the gap as it was typed
-        spans = []
-    for start, end, number, hidden in reversed(spans):
-        text = text[:start] + keep(f"{{{{c{number}::") + hidden + keep("}}") + text[end:]
+        kept, opens, closes = [], set(), set()
 
     def code(m: re.Match[str]) -> str:
         short = ' class="n"' if len(m[1]) < 25 else ""  # a short one never breaks across lines
@@ -350,7 +359,7 @@ def to_html(text: str) -> str:
     def formula(m: re.Match[str]) -> str:
         display, inner = m[1] or m[3], (m[1] or m[2] or m[3] or m[4]).strip()
         inner = html.escape(re.sub(r"\s*\n\s*", " ", inner).replace("<", r"\lt ").replace(">", r"\gt "), quote=False)
-        while spans and re.search(r"\{\{|\}\}", inner):  # Anki would take them for the ends of a cloze
+        while opens and re.search(r"\{\{|\}\}", inner):  # Anki would take them for the ends of a cloze
             inner = inner.replace("}}", "} }").replace("{{", "{ {")
         return keep(rf"\[{inner}\]" if display else rf"\({inner}\)")
 
@@ -397,10 +406,49 @@ def to_html(text: str) -> str:
     if alone := "".join(blocks | display):  # they bring their own space, no line break around them
         text = re.sub(rf"\n*([{alone}])\n*", r"\1", text)
     text = text.replace("\n", "<br>")
+    marks = opens | closes
     for _ in range(2):  # twice: a table holds formulas that were kept before it
         for n in range(len(kept) - 1, -1, -1):
-            text = text.replace(chr(0xE000 + n), kept[n])
-    return re.sub(r"(\{\{c\d+::)\{", r"\1 {", re.sub(r"\}\}\}", "} }}", text)) if spans else text
+            if chr(0xE000 + n) not in marks:
+                text = text.replace(chr(0xE000 + n), kept[n])
+    text = text.replace(f":{html.escape(_NO_HINT)}:", f":{_NO_HINT}:")  # typed the way Anki's manual says
+    if marks:
+        text = _fit_for_anki(text, opens, closes)
+    for mark in marks:
+        text = text.replace(mark, kept[ord(mark) - 0xE000])
+    return text
+
+
+_NO_HINT = "<!-- -->"  # between two colons: Anki then does not take what follows for the hint of a gap
+_CODE_OR_MATH = re.compile(r"<code\b[^>]*>.*?</code>|\\\(.*?\\\)|\\\[.*?\\\]", re.DOTALL)
+_OPENED = (("<pre", "</pre>"), ("<code", "</code>"), ("\\(", "\\)"), ("\\[", "\\]"))
+
+
+def _fit_for_anki(made: str, opens: set[str], closes: set[str]) -> str:
+    """Make the hidden text of every gap safe for the way Anki reads it: the next "}}" ends the gap, and "::"
+    begins its hint. A brace of a formula or of code gets a space, so that two never meet. In code and in formulas
+    "::" is an operator (std::move, xs[::2]): there an empty comment goes between the colons, which nobody sees.
+    """
+    parts = re.split(f"([{''.join(opens | closes)}])", made)
+    out: list[str] = []
+    depth = 0
+    for i, part in enumerate(parts):
+        if i % 2:
+            depth += 1 if part in opens else -1
+        elif depth > 0:
+            while "}}" in part or "{{" in part:
+                part = part.replace("}}", "} }").replace("{{", "{ {")
+            if part.startswith("{") and parts[i - 1] in opens:
+                part = " " + part
+            if part.endswith("}") and parts[i + 1] in closes:
+                part += " "
+            before = "".join(out)
+            if any(before.rfind(opened) > before.rfind(closed) for opened, closed in _OPENED):
+                part = part.replace("::", f":{_NO_HINT}:")
+            else:
+                part = _CODE_OR_MATH.sub(lambda m: m[0].replace("::", f":{_NO_HINT}:"), part)
+        out.append(part)
+    return "".join(out)
 
 
 # --- a formula that lost its backslashes on the way --------------------------------------------------------------------
@@ -503,6 +551,7 @@ def to_text(value: str) -> str:
 
     def formula(m: re.Match[str]) -> str:
         inner = html.unescape(m[1] if m[1] is not None else m[2]).replace("\\lt ", "<").replace("\\gt ", ">")
+        inner = inner.replace(f":{_NO_HINT}:", "::")
         return alone(f"$${inner}$$") if m[1] is None else keep(f"${inner}$")
 
     def editor_math(m: re.Match[str]) -> str:  # what Anki's own editor stores a formula as
@@ -532,6 +581,7 @@ def to_text(value: str) -> str:
     text = _PRE.sub(pre, text)
     text = _CODE.sub(code, text).replace("\n", " ")
     text = _EDITOR_MATH.sub(editor_math, _FORMULA.sub(formula, text))
+    text = text.replace(f":{_NO_HINT}:", ":" + keep(_NO_HINT) + ":")  # in prose it stays as it was typed
     text = _LIST.sub(items, _TABLE_TAG.sub(table, text))
     text = _PICTURE.sub(picture, text)
     text = _lines(_marks(_NO_BREAK.sub(r"\1", text)))

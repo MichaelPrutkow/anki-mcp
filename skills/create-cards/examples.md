@@ -1,5 +1,7 @@
 # Example cards: every kind of card once, from different subjects
 
+The numbers after `id:` belong to decks that are kept in files, as `big-decks.md` describes. Leave them out of an ordinary draft.
+
 ## basic | id: 01-01 | tags: why
 Front: Binary search needs a sorted array. What goes wrong on an unsorted one?
 Back: **It can throw away the half with the target.** One comparison only says something about a whole half if the values are in order.
