@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.1.0 (unreleased)
+
+- You approve the cards as they look, and Claude no longer types them into the chat as well. `draft_preview`
+  and `deck_check` take `show`, which opens the page with all cards in your browser. Where a client can put
+  pictures into a reply, as in a cloud session, they come there. Before, every card was written out a second
+  time just to be shown, which doubled the output tokens of a card. The text still comes if you ask for it
+  or if nothing can be opened.
+- Without Anki, `draft_add` names `deck_export` as the step after your approval. It said `draft_commit`,
+  which cannot work there.
+- README: what the plugin saves in tokens, and one gallery picture that follows the light or dark page.
+
 ## 4.0.1 (2026-12-29)
 
 - The page with all cards is one file that opens on every device. Its pictures are inside, and its formulas

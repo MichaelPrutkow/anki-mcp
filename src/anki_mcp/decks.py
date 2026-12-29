@@ -30,7 +30,7 @@ from anki_mcp.deckfiles import BOTH, BY_HAND, CHANGED, GONE, NEW, SAME, FileCard
 from anki_mcp.drafts import _bring_design
 from anki_mcp.files import locked
 from anki_mcp.images import local_images
-from anki_mcp.look import _answer, _locator, _models, not_as_made
+from anki_mcp.look import SHOW, _answer, _locator, _models, not_as_made, page_line
 from anki_mcp.safe_html import sanitize
 from anki_mcp.server import BATCH_PREFIX, CREATED_TAG, DRAFT, EXPORTS, OVERWRITES, App, Ctx, app, tool
 from anki_mcp.server import confirm as ask  # deck_apply has a parameter called confirm
@@ -454,6 +454,7 @@ async def deck_check(
         ),
     ] = None,
     night: Annotated[bool, Field(description="The pictures in dark mode")] = False,
+    show: Annotated[bool, Field(description=SHOW)] = False,
     fronts: Annotated[
         bool,
         Field(
@@ -484,7 +485,7 @@ async def deck_check(
     name = f"deck-{_slug(checked.deck)}"
     folder = a.images.previews
     whole = await preview.sheets(await _sides(a, checked.cards), locate, folder, name, a.data, night, most=0)
-    page = f"For the user, all cards on one page: {whole.page}"
+    page = await page_line(whole.page, show)
     by = _by_status(checked)
     if checked.rows is not None and (
         by[NEW] or by[CHANGED] or by[BY_HAND] or by[BOTH] or checked.left or checked.store
@@ -503,7 +504,8 @@ async def deck_check(
     made.note = re.sub(r" ?Not on a picture yet.*$", "", made.note)
     if rest and made.pictures:
         made.note += f" Not on a picture yet: preview_cards=['{rest[0]}:{rest[-1]}'] shows the next ones."
-    return _answer(made, ["\n".join(lines), f"{count(len(shown) - len(rest), 'card')} as on a phone, 375 px wide."])
+    cards = f"{count(len(shown) - len(rest), 'card')} as on a phone, 375 px wide."
+    return _answer(made, ["\n".join(lines), cards], page)
 
 
 # --- deck_apply ------------------------------------------------------------------------------------------------------

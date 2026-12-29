@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 
 import httpx
@@ -60,6 +60,23 @@ def no_anki(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def formulas_as_typed(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts a browser to set the formulas of the page, unless it puts preview.typeset back."""
     monkeypatch.setattr(preview, "typeset", lambda document, web: None)
+
+
+_show = preview.show
+
+
+@pytest.fixture(autouse=True)
+def shown_pages(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """No test opens a page in a browser. Holds the pages the tools wanted to open for the user."""
+    pages: list[Path] = []
+    monkeypatch.setattr(preview, "show", lambda page: pages.append(page) or True)
+    return pages
+
+
+@pytest.fixture
+def show_for_real() -> Callable[[Path], bool]:
+    """What opens a page for the user, for the test that starts nothing with it."""
+    return _show
 
 
 @pytest.fixture

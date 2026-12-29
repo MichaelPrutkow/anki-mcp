@@ -122,6 +122,15 @@ def package_notes(path: Path) -> dict[str, dict[str, Any]]:
 # --- checking --------------------------------------------------------------------------------------------------------
 
 
+async def test_the_page_of_a_deck_opens_for_the_user_when_asked(
+    client: Client, anki: FakeAnki, folder: Path, shown_pages: list[Path]
+) -> None:
+    assert "For the user, all cards on one page" in await check(client, folder, deck=DECK) and not shown_pages
+    text = await check(client, folder, deck=DECK, show=True)
+    [page] = shown_pages
+    assert page.name == "deck-Uni-OS.html" and f"now open in the user's browser: {page}" in text
+
+
 async def test_a_deck_in_files_is_read_and_compared_and_nothing_changes(
     client: Client, anki: FakeAnki, folder: Path
 ) -> None:

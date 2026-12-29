@@ -523,7 +523,7 @@
   {
    "name": "draft_preview",
    "title": "Show cards as pictures",
-   "description": "Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with\nthe back of every card and its explanation open, a page for the user to open, and a list of what does not fit\nor does not render (a formula that runs off, code that is too wide, a picture that is missing).\n\nLook at the pictures before the user sees the cards. At most five pictures come back at once. The page is one\nfile that opens on any device: hand it to a user who cannot open a path of this computer.",
+   "description": "Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with\nthe back of every card and its explanation open, a page with all of them for the user, and a list of what does\nnot fit or does not render (a formula that runs off, code that is too wide, a picture that is missing).\n\nLook at the pictures, at most five come back at once. They are also what the user approves: give them the\npictures or the page instead of typing the cards into the chat. The page is one file that opens on any device.",
    "inputSchema": {
     "properties": {
      "draft_id": {
@@ -568,6 +568,11 @@
      "night": {
       "default": false,
       "description": "In dark mode",
+      "type": "boolean"
+     },
+     "show": {
+      "default": false,
+      "description": "true: also open the page with all cards in the user's browser. For cards that are ready for the user to look at, where you cannot put the pictures into your reply",
       "type": "boolean"
      }
     },
@@ -643,7 +648,7 @@
   {
    "name": "draft_add",
    "title": "Add cards to a draft",
-   "description": "Check cards against Anki and the card rules, and add them to a draft. Nothing is written to Anki.\n\nPass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as text\nto show the user. If any card has a problem, none is added and every problem is listed. Works without Anki\ntoo: deck_export then writes the draft into a file that Anki opens.",
+   "description": "Check cards against Anki and the card rules, and add them to a draft. Nothing is written to Anki.\n\nPass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as they\nwere stored; the user sees them as pictures, from draft_preview. If any card has a problem, none is added and\nevery problem is listed. Works without Anki too: deck_export then writes the draft into a file that Anki opens.",
    "inputSchema": {
     "properties": {
      "cards": {
@@ -958,7 +963,7 @@
   {
    "name": "draft_edit",
    "title": "Change cards in a draft",
-   "description": "Change, move or remove cards of a draft by number, or find and replace across all its cards.\n\nSend only the fields that change; the others stay. Returns the changed cards as text to show the user.",
+   "description": "Change, move or remove cards of a draft by number, or find and replace across all its cards.\n\nSend only the fields that change; the others stay. Returns the changed cards as text.",
    "inputSchema": {
     "properties": {
      "draft_id": {
@@ -1301,6 +1306,11 @@
      "night": {
       "default": false,
       "description": "The pictures in dark mode",
+      "type": "boolean"
+     },
+     "show": {
+      "default": false,
+      "description": "true: also open the page with all cards in the user's browser. For cards that are ready for the user to look at, where you cannot put the pictures into your reply",
       "type": "boolean"
      },
      "fronts": {

@@ -2,6 +2,8 @@
 
 import base64
 import json
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -182,6 +184,43 @@ def test_a_page_with_formulas_is_set_once_and_needs_nothing_else(tmp_path: Path,
     monkeypatch.setattr(preview, "browser", lambda: None)
     monkeypatch.setattr(preview, "_anki_python", lambda: None)
     assert typeset(document, web) is None
+
+
+def test_the_page_opens_with_what_the_desktop_has(
+    show_for_real: Callable[[Path], bool], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: list[list[str]] = []
+    ends: list[int | None] = [0]
+
+    class Opener:
+        def __init__(self, command: list[str], **how: object) -> None:
+            assert how["stdin"] == how["stdout"] == how["stderr"] == subprocess.DEVNULL  # the server's own pipes
+            started.append(command)
+
+        def wait(self, timeout: float) -> int:
+            if ends[0] is None:
+                raise subprocess.TimeoutExpired("open", timeout)
+            return ends[0]
+
+    def nothing_there(command: list[str], **how: object) -> None:
+        raise FileNotFoundError(command[0])
+
+    file = tmp_path / "cards.html"
+    monkeypatch.setattr(preview.subprocess, "Popen", Opener)
+    monkeypatch.setattr(preview.sys, "platform", "darwin")
+    assert show_for_real(file) and started == [["open", str(file)]]
+    monkeypatch.setattr(preview.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert not show_for_real(file) and len(started) == 1  # a cloud session has no desktop: nothing is started
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert show_for_real(file) and started[1] == ["xdg-open", str(file)]
+    ends[0] = 3
+    assert not show_for_real(file)  # the desktop has nothing that opens a page
+    ends[0] = None
+    assert show_for_real(file)  # an opener that stays for as long as the browser runs
+    monkeypatch.setattr(preview.subprocess, "Popen", nothing_there)
+    assert not show_for_real(file)
 
 
 @pytest.mark.skipif(

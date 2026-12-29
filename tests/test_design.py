@@ -307,6 +307,7 @@ async def test_without_anki_cards_are_drafted_and_shown_but_not_committed(no_ank
     async with Client(mcp) as client:
         text = await call(client, "draft_add", cards_text=TEXT, deck="Biology")
         assert "#1 Basic (Explain)" in text and "Anki is not running here, so the cards were not compared" in text
+        assert "Once they approve: call deck_export, which writes the cards into a file for Anki." in text
         draft = draft_id(text)
         shown = await client.call_tool("draft_preview", {"draft_id": draft})
         assert pictures(shown) == 1 and "2 cards as on a phone" in texts(shown)
@@ -468,6 +469,23 @@ async def test_a_draft_is_shown_as_pictures_with_a_page_for_the_user(
         client, "draft_preview", draft_id=draft, cards=[9]
     )
     assert "Pass a draft_id, or a query" in await fails(client, "draft_preview")
+
+
+async def test_the_page_opens_for_the_user_when_asked(
+    client: Client, anki: FakeAnki, camera: list[str], shown_pages: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    added = await call(client, "draft_add", cards_text=TEXT, deck="Math")
+    assert "Next: draft_preview." in added and "Once they approve: call draft_commit." in added
+    draft = draft_id(added)
+    await client.call_tool("draft_preview", {"draft_id": draft})
+    assert not shown_pages  # a look for Claude alone opens nothing
+    text = texts(await client.call_tool("draft_preview", {"draft_id": draft, "show": True}))
+    [page] = shown_pages
+    assert page.name == f"cards-{draft}.html" and f"now open in the user's browser: {page}" in text
+    assert "For the user, all cards on one page" not in text
+    monkeypatch.setattr(preview, "show", lambda page: False)  # a cloud session has nothing to open it with
+    text = texts(await client.call_tool("draft_preview", {"draft_id": draft, "show": True}))
+    assert f"No browser can be opened on this computer. Give the user the page as a file: {page}" in text
 
 
 async def test_what_does_not_fit_is_listed(client: Client, anki: FakeAnki, camera: list[str]) -> None:

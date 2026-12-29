@@ -1,5 +1,6 @@
 """The look of new cards: the plugin's card design or the user's own note types, and the tool that sets it up."""
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -186,7 +187,22 @@ async def _locator(a: App):
     return locate
 
 
-def _answer(made: preview.Sheets, intro: list[str]) -> list[str | McpImage]:
+SHOW = (
+    "true: also open the page with all cards in the user's browser. For cards that are ready for the user to "
+    "look at, where you cannot put the pictures into your reply"
+)
+
+
+async def page_line(page: Path, show: bool) -> str:
+    """Where the page for the user is, opened in their browser if asked for."""
+    if not show:
+        return f"For the user, all cards on one page: {page}"
+    if await asyncio.to_thread(preview.show, page):
+        return f"The page with all cards is now open in the user's browser: {page}"
+    return f"No browser can be opened on this computer. Give the user the page as a file: {page}"
+
+
+def _answer(made: preview.Sheets, intro: list[str], page: str) -> list[str | McpImage]:
     lines = [*intro]
     if made.problems:
         lines += ["Does not fit or does not render, fix these before the user sees the cards:", *made.problems]
@@ -194,7 +210,7 @@ def _answer(made: preview.Sheets, intro: list[str]) -> list[str | McpImage]:
         lines.append("Everything renders and fits. Look at the pictures all the same: they show what no text does.")
     if made.note:
         lines.append(made.note.strip())
-    lines.append(f"For the user, all cards on one page: {made.page}")
+    lines.append(page)
     out: list[str | McpImage] = ["\n".join(lines)]
     for picture, names in made.pictures:
         with open_image(picture, picture.name) as image:
@@ -215,13 +231,14 @@ async def draft_preview(
         Field(description="Instead of a draft: notes that are in Anki, as an Anki search like 'deck:Biology'"),
     ] = None,
     night: Annotated[bool, Field(description="In dark mode")] = False,
+    show: Annotated[bool, Field(description=SHOW)] = False,
 ) -> list[str | McpImage]:
     """Show cards the way a phone shows them, before they are in Anki: pictures with twelve card sides each, with
-    the back of every card and its explanation open, a page for the user to open, and a list of what does not fit
-    or does not render (a formula that runs off, code that is too wide, a picture that is missing).
+    the back of every card and its explanation open, a page with all of them for the user, and a list of what does
+    not fit or does not render (a formula that runs off, code that is too wide, a picture that is missing).
 
-    Look at the pictures before the user sees the cards. At most five pictures come back at once. The page is one
-    file that opens on any device: hand it to a user who cannot open a path of this computer.
+    Look at the pictures, at most five come back at once. They are also what the user approves: give them the
+    pictures or the page instead of typing the cards into the chat. The page is one file that opens on any device.
     """
     a = app(ctx)
     if (draft_id is None) == (query is None):
@@ -262,7 +279,7 @@ async def draft_preview(
     intro = [f"{count(len(shown) - len(skipped), 'card')} as on a phone, 375 px wide{', dark mode' if night else ''}."]
     if skipped:
         intro.append(f"Not shown, image occlusion or a note type that is gone: {', '.join(skipped)}.")
-    return _answer(made_sheets, intro)
+    return _answer(made_sheets, intro, await page_line(made_sheets.page, show))
 
 
 # --- the tool that sets the look up ------------------------------------------------------------------------------------

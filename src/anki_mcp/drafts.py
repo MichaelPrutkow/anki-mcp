@@ -707,7 +707,19 @@ def _added(draft: Draft, cards: list[DraftCard], new_decks: dict[str, str | None
     return lines + _new_decks(new_decks)
 
 
-NEXT_STEP = "Show the cards to the user. Apply their changes with draft_edit; when they approve, call draft_commit."
+NEXT_STEP = (
+    "Next: draft_preview. Look at its pictures, and give them to the user instead of typing the cards into the chat: "
+    "put the pictures into your reply if you can, otherwise pass show=true and the page opens in their browser. "
+    "Apply their changes with draft_edit. Once they approve: {then}."
+)
+CHANGED_STEP = (
+    "Show the user the changed cards: as a picture of just these (draft_preview with cards), or quoted if the "
+    "change is small."
+)
+MASKS_STEP = (
+    "Show the user the picture with the masks. Apply their changes with draft_edit; when they approve, call "
+    "draft_commit."
+)
 RULES = "From the card rules. Fix each with draft_edit, or leave it if this card has a reason to be that way:"
 NEW_LOOK = (
     "These cards are in the plugin's card design, which this Anki does not have yet: draft_commit adds its note "
@@ -732,9 +744,17 @@ def _without_anki(a: App, cards: list[DraftCard], note_types: dict[str, NoteType
 
 
 QUIET_STEP = (
-    "The cards are not shown (echo=false); draft_show shows them. Call draft_commit once the user has approved them, "
-    "or right away if they asked for the cards to be added without seeing them."
+    "The cards are not shown (echo=false); draft_show shows them. Once the user has approved them, or right away if "
+    "they asked for the cards to be added without seeing them: {then}."
 )
+
+
+def _next_step(a: App, echo: bool = True) -> str:
+    """What comes after cards went into a draft. Where no Anki runs, the way out is a file."""
+    then = "call deck_export, which writes the cards into a file for Anki" if a.note_types.away else "call draft_commit"
+    return (NEXT_STEP if echo else QUIET_STEP).format(then=then)
+
+
 ECHO = (
     "false: reply with card numbers, repairs and warnings only, not the cards. For when the user said to add the "
     "cards without seeing them, or when nobody reads them"
@@ -762,9 +782,9 @@ async def draft_add(
 ) -> str:
     """Check cards against Anki and the card rules, and add them to a draft. Nothing is written to Anki.
 
-    Pass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as text
-    to show the user. If any card has a problem, none is added and every problem is listed. Works without Anki
-    too: deck_export then writes the draft into a file that Anki opens.
+    Pass the cards as 'cards_text' ('cards' takes them as HTML, as older versions did). Returns the cards as they
+    were stored; the user sees them as pictures, from draft_preview. If any card has a problem, none is added and
+    every problem is listed. Works without Anki too: deck_export then writes the draft into a file that Anki opens.
     """
     a = app(ctx)
     if cards is not None and cards_text is not None:
@@ -851,8 +871,8 @@ async def draft_add(
             "as a drawing, add one before showing the cards (visuals skill: render_graph, pdf_figures, occlusion)."
         )
     if not echo:
-        return "\n".join([*lines, QUIET_STEP])
-    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, new), NEXT_STEP])
+        return "\n".join([*lines, _next_step(a, echo=False)])
+    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, new), _next_step(a)])
 
 
 class MaskIn(BaseModel):
@@ -996,7 +1016,7 @@ async def draft_add_occlusion(
         "for each place (with the same group, one card asks for all of them):",
         readable_still,
     )
-    text = "\n\n".join(["\n".join(added), *await _cards_text(a, draft, [card]), NEXT_STEP])
+    text = "\n\n".join(["\n".join(added), *await _cards_text(a, draft, [card]), MASKS_STEP])
     return [text, McpImage(data=png_bytes(downscale(preview, 800)), format="png")]
 
 
@@ -1113,7 +1133,7 @@ async def draft_edit(
 ) -> str:
     """Change, move or remove cards of a draft by number, or find and replace across all its cards.
 
-    Send only the fields that change; the others stay. Returns the changed cards as text to show the user.
+    Send only the fields that change; the others stay. Returns the changed cards as text.
     """
     if not edits and not replace:
         raise ToolError("Pass 'edits', 'replace' or both.")
@@ -1215,7 +1235,7 @@ async def draft_edit(
     lines += _section(RULES, hints)
     if not changed or not echo:
         return "\n".join(lines)
-    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, changed), "Show the changed cards to the user."])
+    return "\n\n".join(["\n".join(lines), *await _cards_text(a, draft, changed), CHANGED_STEP])
 
 
 @tool("Show a draft", READ_ONLY)

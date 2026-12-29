@@ -18,24 +18,27 @@
 </p>
 
 Most AI agents hand you an `.apkg` or a `.csv` and stop there. Anki MCP works on the collection itself. Give it
-whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards are checked against a
-set of card rules, look the same on every card and land in the deck you name, even with pictures where it
-makes sense! Change them later and the review history stays.
+whatever you have: slides, PDFs, pictures, pasted text, a YouTube video. The cards land in the deck you name,
+even with pictures where it makes sense! Change them later and the review history stays.
+
+Claude writes each card once, as plain text. Everything after that is code: the design, the checks and the
+preview you approve. So showing 200 cards costs one tool call and practically no output tokens.
 
 > Unofficial. Not affiliated with Ankitects.
 
 ## Features
 
-- **Card design:** left-aligned text, the short answer bold and blue, the explanation behind a button,
-  light and dark, made for a phone. It comes as two note types of its own. Your existing cards stay as
-  they are, and you can keep your own note types for new cards too.
 - **Pictures:** Graphviz graphs, trees and automata, figures cropped from PDFs, plots, image occlusion.
   Drawings share one style and stay readable on a phone.
+- **Card design:** left-aligned text, the short answer bold and blue, the explanation behind a button,
+  light and dark, made for a phone. It comes as two note types of its own: your existing cards stay as
+  they are, and you can keep your own note types too.
 - **Card rules:** one fact per card, a short answer first, no yes/no questions, a list becomes one card per
   item, no [chatbot voice](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing). Every card is
-  checked before you see it, and Claude looks at it as a picture of a phone screen.
-- **Approval:** cards are shown before they are added. Clients with dialogs, such as Claude Code, also ask
-  directly. "Commit directly" skips this, for example in scheduled runs.
+  checked before you see it, down to a formula that would run off a phone screen.
+- **Approval:** cards are shown before they are added, the way your phone will show them: as a page that
+  opens in your browser, or as pictures where the client can show them. Clients with dialogs, such as
+  Claude Code, also ask directly. "Commit directly" skips this, for example in scheduled runs.
 - **Big decks:** above about 50 cards the deck lives in text files next to your notes. One call brings
   every change into Anki. Review history, what you edited in Anki by hand and your own tags stay.
 - **Without Anki:** no Anki in reach, as in a cloud session or with only a phone? The cards come as an
@@ -112,7 +115,8 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 
 Only the tools in the last row change the collection. The two rows at the top change nothing at all; the
 ones in between write drafts, pictures, previews and exports to your disk, so your client may ask before
-it runs them. `deck_apply` backs the deck up first and writes what you edited in Anki back into the card
+it runs them. `draft_preview` and `deck_check` open the page with the cards in your browser when Claude
+asks for it. `deck_apply` backs the deck up first and writes what you edited in Anki back into the card
 files. Notes the plugin did not create are never deleted, and are changed only on request or after
 approval. The only files it opens are images, PDFs, card files and its own Markdown exports.
 
@@ -183,16 +187,13 @@ dependencies and, on request, for YouTube, image URLs and AnkiWeb sync. Details 
 
 ## Gallery
 
-The example cards of the `create-cards` skill, one of every kind, as the preview draws them.
+Six of the example cards of the `create-cards` skill, as the preview draws them.
 
 <p align="center">
-  <img src="docs/cards.png" alt="Twelve cards as a phone shows them: left-aligned text, the short answer bold and blue, an explanation below it, formulas, code and drawings" width="820">
-</p>
-<p align="center">
-  <img src="docs/cards-dark.png" alt="Nine example cards in dark mode" width="820">
-</p>
-<p align="center">
-  <img src="docs/cards-2.png" alt="The other example cards: a cloze, a language card, terms and a calculation" width="820">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/cards-dark.png">
+    <img src="docs/cards.png" alt="Six cards as a phone shows them: the short answer bold and blue, the explanation below it, two drawings, code, a formula and a table" width="820">
+  </picture>
 </p>
 
 ## Contributing

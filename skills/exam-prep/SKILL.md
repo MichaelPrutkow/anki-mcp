@@ -38,7 +38,7 @@ Show the table and wait for the user's approval. This is the cheapest moment to 
 
 ## 4. Finish two chapters first
 
-Write two or three chapters that differ in kind, for example one with formulas, one with code or pictures, one with terms. Take them through all checks and the preview, and show the pictures to the user. What you both decide here about length, tone and pictures goes into `decisions.md` and holds for the rest.
+Write two or three chapters that differ in kind, for example one with formulas, one with code or pictures, one with terms. Take them through all checks and the preview, and show them to the user: the pictures in your reply where you can, otherwise `deck_check` with `show=true` opens the page in their browser. What you both decide here about length, tone and pictures goes into `decisions.md` and holds for the rest.
 
 ## 5. Write the rest
 

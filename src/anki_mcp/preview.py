@@ -297,6 +297,25 @@ def engine() -> str:
     return "a browser" if browser() else "Anki's browser engine" if _anki_python() else ""
 
 
+def show(page: Path) -> bool:
+    """Open the page in the user's browser. False where there is no desktop to open it on, as in a cloud session."""
+    if sys.platform == "darwin":
+        command = ["open", str(page)]
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        command = ["xdg-open", str(page)]
+    else:
+        return False
+    quiet = subprocess.DEVNULL  # this server talks to its client over its own input and output
+    try:
+        opener = subprocess.Popen(command, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+    except OSError:
+        return False
+    try:
+        return opener.wait(timeout=5) == 0
+    except subprocess.TimeoutExpired:
+        return True  # some desktops keep the opener alive for as long as the browser runs
+
+
 def photograph(document: str, target: Path, columns: int = COLUMNS, scale: int = 1) -> list[str] | None:
     """Take the picture of a page and return what does not fit on its cards. None if nothing on this computer can
     take it. The first run measures the page, the second one takes a window of that size."""

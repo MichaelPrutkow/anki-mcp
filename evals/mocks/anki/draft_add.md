@@ -15,12 +15,12 @@ These cards are in the plugin's card design, which this Anki does not have yet: 
 <field name>: <field content>
 <field name>: <field content>
 
-Show the cards to the user. Apply their changes with draft_edit; when they approve, call draft_commit.
+Next: draft_preview. Look at its pictures, and give them to the user instead of typing the cards into the chat: put the pictures into your reply if you can, otherwise pass show=true and the page opens in their browser. Apply their changes with draft_edit. Once they approve: call draft_commit.
 
-If the deck of the call is `Chemie`, Anki cannot be reached: use the draft id d_7b20aa instead, and in place of the line about the card design write this line:
+If the deck of the call is `Chemie`, Anki cannot be reached: use the draft id d_7b20aa instead, write `call deck_export, which writes the cards into a file for Anki` wherever these lines say `call draft_commit`, and in place of the line about the card design write this line:
 
 Anki is not running here, so the cards were not compared with the collection. Where there is no Anki (a cloud session, or only a phone at hand), cards can still be drafted and previewed, and deck_export writes them into an .apkg file.
 
 If the call has `echo` set to false, leave out the card blocks and the last line, and end with this line instead:
 
-The cards are not shown (echo=false); draft_show shows them. Call draft_commit once the user has approved them, or right away if they asked for the cards to be added without seeing them.
+The cards are not shown (echo=false); draft_show shows them. Once the user has approved them, or right away if they asked for the cards to be added without seeing them: call draft_commit.

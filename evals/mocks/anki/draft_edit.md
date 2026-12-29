@@ -12,7 +12,7 @@ Draft <draft_id from the call>: changed #<card numbers from the call>. The other
 #<card number> Basic
 <field name>: <field content>
 
-Show the changed cards to the user.
+Show the user the changed cards: as a picture of just these (draft_preview with cards), or quoted if the change is small.
 
 If the call removes a card (`remove` set to true), answer instead:
 

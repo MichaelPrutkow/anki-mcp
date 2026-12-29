@@ -1,5 +1,5 @@
 ---
-description: Writes cards into a draft, shows them word for word and waits for the user's approval.
+description: Writes cards into a draft, opens the page with them for the user instead of typing them out again, and waits for the user's approval.
 max_turns: 15
 allowed_tools: [Skill]
 ---

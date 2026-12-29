@@ -63,7 +63,9 @@ The plugin connects to the internet only in these cases:
 
 The pictures of cards are taken by a browser on your computer, Chrome or one like it, or the one inside
 Anki. It is started without a window and cut off from the network, so a card cannot load anything while
-its picture is taken.
+its picture is taken. When Claude asks for it, the page with your cards is opened in your own browser. It
+is a file on your computer with only harmless formatting from your cards: no script of a card or a note
+type is on it, and it loads nothing from the web.
 
 ## Claude
 

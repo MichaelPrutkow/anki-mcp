@@ -36,10 +36,10 @@ If you cannot write files on the user's computer, keep one draft per chapter ins
 
 ## From the files into Anki
 
-1. **Start with ten cards** in the first file, so that the user sees the level before you write hundreds. Take them through steps 2 and 3, show them in the chat word for word and ask whether this is what they want. Then write the rest chapter by chapter, and read each chapter as the learner would, as the workflow of this skill describes.
+1. **Start with ten cards** in the first file, so that the user sees the level before you write hundreds. Take them through steps 2 and 3, show the user these pictures as step 6 of the workflow says, and ask whether this is what they want. Then write the rest chapter by chapter, and read each chapter as the learner would, as the workflow of this skill describes.
 2. **Call `deck_check`** with the folder and, the first time, the name of the deck. It reads the files, checks every card and the cards against each other, and compares them with Anki. Errors have to be fixed in the files first. Decide on every hint as with a draft.
 3. **Look at the cards.** `deck_check` returns them as pictures when it gets `preview_cards`: `["all"]` for a new deck, thirty cards a call with the range for the next call, and later `["changed"]`.
-4. **Tell the user what will happen**, in the numbers the check returned: new, changed, changed by them in Anki, no longer in the files. Give them the page with all cards instead of hundreds of cards in the chat.
+4. **Tell the user what will happen**, in the numbers the check returned: new, changed, changed by them in Anki, no longer in the files. Give them the page with all cards instead of hundreds of cards in the chat: `deck_check` with `show=true` opens it in their browser.
 5. **Call `deck_apply` after the user has said yes.** It makes a backup with the review history, adds the new cards, updates the changed ones, reads every note back and reports what differs. It returns batch ids for `undo`.
 
 What the user changed in Anki wins: `deck_apply` writes their version into the file. A card that changed on both sides waits. Show the user both versions, ask, and pass its number in `use_file` or `use_anki`. A card that is gone from the files stays in Anki until the user decides, and then `removed` suspends or deletes it. Their own tags stay on the notes in every case.

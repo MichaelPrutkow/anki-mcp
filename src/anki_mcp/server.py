@@ -43,8 +43,9 @@ if TYPE_CHECKING:
 INSTRUCTIONS = """\
 Tools for the user's own Anki collection. They run on the user's computer and can only open files there.
 New cards (follow the 'create-cards' skill): overview -> draft_add with cards_text (light Markdown, the server
-builds the HTML) -> draft_preview to see them as on a phone -> show the returned cards to the user -> draft_edit
-until they approve -> draft_commit. Nothing reaches Anki before draft_commit.
+builds the HTML) -> draft_preview draws them as on a phone -> the user gets these pictures, or with show=true the
+page in their browser, and the cards are not typed into the chat again -> draft_edit until they approve ->
+draft_commit. Nothing reaches Anki before draft_commit.
 More than about 50 cards: card files with deck_check and deck_apply. Without Anki: deck_export writes an .apkg file.
 Existing cards: search_notes (text=true shows a note in full, the way update_notes takes it as notes_text),
 update_notes (keeps the review history), organize_notes (tags, decks, suspending), stats for the cards the user
