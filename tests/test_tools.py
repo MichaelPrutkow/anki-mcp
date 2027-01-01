@@ -376,6 +376,11 @@ async def test_user_notes_are_protected(client: Client, anki: FakeAnki) -> None:
     await call(client, "undo", batch_id=batch_id(text))
     assert anki.notes[nid]["fields"]["Back"]["value"] == "Antwort"
 
+    text = await call(client, "delete_notes", note_ids=[nid], force=True)
+    assert nid not in anki.notes
+    await call(client, "undo", batch_id=batch_id(text))
+    assert [note["fields"]["Front"]["value"] for note in anki.notes.values()] == ["Frage"]
+
 
 def test_readable_turns_html_into_chat_text() -> None:
     html = 'Erst<br>dann <b>fett</b><ul><li>a &amp; b</li><li>c</li></ul><img src="x.png" width="200">'
@@ -772,7 +777,7 @@ def test_only_an_app_that_shows_forms_is_asked() -> None:
 
 @BOTH_PROTOCOLS
 async def test_delete_asks_until_the_user_says_not_again(anki: FakeAnki, mode: str) -> None:
-    dialog = Dialog(("accept", True), ("cancel", False), ("accept", True))
+    dialog = Dialog(("accept", True), ("cancel", False), ("accept", True), ("accept", False))
     async with Client(mcp, elicitation_callback=dialog, mode=mode) as client:
         update = [{"note_id": anki.add_user_note("mine", "b"), "fields": {"Back": "c"}}]
         await call(client, "update_notes", updates=update, force=True)  # "don't ask again" is for updates only
@@ -785,6 +790,9 @@ async def test_delete_asks_until_the_user_says_not_again(anki: FakeAnki, mode: s
         assert len(anki.notes) == 7
         await call(client, "delete_notes", note_ids=rest)
         await call(client, "delete_notes", note_ids=[first])  # no dialog any more
+        own = anki.add_user_note("mine", "b")
+        await call(client, "delete_notes", note_ids=[own], force=True)  # but one for a note of the user's
+        assert "1 of them written by you" in dialog.messages[-1]
     assert not anki.notes and not dialog.answers
     assert "- Frage 0\n" in dialog.messages[1] and "and 2 more" in dialog.messages[1]
 

@@ -1,7 +1,6 @@
 ---
 name: exam-prep
-description: Turns a whole course (lecture PDFs, exercise sheets, past exams, transcripts) into an Anki deck that is planned backward from the exam, written chapter by chapter into card files, checked in separate passes and handed over with a plan of new cards per day up to the exam date. Runs only when the user starts it with /anki:exam-prep; for cards from one source or a few topics, use create-cards.
-disable-model-invocation: true
+description: Turns a whole course (lecture PDFs, exercise sheets, past exams, transcripts) into an Anki deck that is planned backward from the exam, written chapter by chapter into card files, checked in separate passes and handed over with a plan of new cards per day up to the exam date. Use when the user wants to prepare for an exam with a deck on the whole course, or hands over the material of a course for that, also if they do not name the skill. For cards from one source or a few topics, use create-cards.
 ---
 
 # Exam preparation
@@ -16,10 +15,13 @@ If the anki tools are missing, see "Without Anki" in `create-cards`. Everything 
 
 Ask in one message for whatever you cannot find yourself: the sources, the exam date and format (minutes, paper or oral, allowed aids), the grade they want, the deck, the language, topics they already struggle with, and whether a past exam should stay unseen as a mock. If so, no card may use its stories or numbers, and you say nothing about its content.
 
-Then say how large this will get: how many pages and exams there are, roughly how many cards you expect, whether you will use agents and how many. Go on once they agree.
+Then say how large this will get: how many pages and exams there are, roughly how many cards you expect, and if you want to use agents, for what and how many. Go on once they agree, and ask again if it gets much larger than you said.
 
-- **Up to about 150 pages:** do it all yourself, one topic at a time.
-- **More:** agents save time only where the work splits cleanly. At most three `anki:source-analyst`, three `anki:card-writer`, one `anki:visual-designer`, and `anki:card-reviewer` for one pass at a time. Those who write do not check their own cards.
+How you split the work is up to you: what you do yourself, what you give to agents, how many run at once, and which model and effort each task needs. Agents pay off where the work splits cleanly and cost the user's limits every time, so use as many as the course needs and no more. There are `anki:source-analyst`, `anki:card-writer`, `anki:visual-designer` and `anki:card-reviewer`, and you can give a task to any other agent if it fits better. Three rules hold however you split it:
+
+- Whoever wrote cards does not check them.
+- No two agents write to the same file.
+- Only you talk to the user and bring cards into Anki.
 
 ## 2. Read backward
 
@@ -28,7 +30,7 @@ Then say how large this will get: how many pages and exams there are, roughly ho
 3. **The user's own mistakes,** from their solutions, notes or chats, and from `stats` for the existing deck.
 4. **Lectures,** for what the exams take for granted and for topics the exams have not reached yet.
 
-Write one file per topic, `plan/NN-topic.md`, with three lists: what has to be known, how it gets asked, what goes wrong. In a large course the analysts do this, at most three groups of sources.
+Write one file per topic, `plan/NN-topic.md`, with three lists: what has to be known, how it gets asked, what goes wrong. Analysts can do this, each with a group of sources that belong together.
 
 ## 3. Agree on the plan
 
@@ -42,7 +44,7 @@ Write two or three chapters that differ in kind, for example one with formulas, 
 
 ## 5. Write the rest
 
-One chapter after the other in the same style. Writers get the finished chapters to read, the plan of their topic, the words the course uses for its things, and the boundaries to neighbouring topics, so that no two of them write the same card. Each writer gets a file and a range of numbers of its own.
+Every chapter in the same style. If writers do it, they get the finished chapters to read, the plan of their topic, the words the course uses for its things, and the boundaries to neighbouring topics, so that no two of them write the same card. Each writer gets a file and a range of numbers of its own.
 
 Within a chapter: idea, formula, trap. No term appears before the card that introduces it, and still no card depends on another. Add a few cards that show one pattern in two places of the course, because exams like to ask across chapters.
 
@@ -50,7 +52,7 @@ Pictures as in the `visuals` skill, all in one style.
 
 ## 6. Check in separate passes
 
-Run the passes in `passes.md`, each for itself: blind, facts, coverage, knife, order, look. Whoever looks for everything at once overlooks most of it. Correct after every pass.
+Run the passes in `passes.md`, each for itself: blind, facts, coverage, knife, order, look. Whoever looks for everything at once overlooks most of it. Passes that do not wait for each other, such as blind, facts and coverage, can run side by side. Correct before a pass that builds on them: knife, order and look judge the corrected cards.
 
 Expect a lot in the first round: a first draft is too large and has more mistakes than it seems. Then run a second round over all cards, and from then on only over new and changed ones, until a round finds nothing serious. At the end, read the whole deck once yourself from start to finish.
 

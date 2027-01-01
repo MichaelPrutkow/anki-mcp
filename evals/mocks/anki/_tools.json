@@ -426,7 +426,7 @@
   {
    "name": "delete_notes",
    "title": "Delete notes",
-   "description": "Delete notes created by this plugin. Their review history is lost for good.\n\nOnly for cards that should not exist at all; fix wrong cards with update_notes instead. The user confirms in a\ndialog where their client can show one. Returns a batch id: undo adds the notes back with their fields, tags and\ndeck, but without the review history.",
+   "description": "Delete notes. Their review history is lost for good.\n\nOnly for cards that should not exist at all; fix wrong cards with update_notes instead. Notes not created by this\nplugin need force=true: only if the user asked to delete them. The user confirms in a dialog where their client\ncan show one. Returns a batch id: undo adds the notes back with their fields, tags and\ndeck, but without the review history.",
    "inputSchema": {
     "properties": {
      "note_ids": {
@@ -436,6 +436,11 @@
       "maxItems": 100,
       "minItems": 1,
       "type": "array"
+     },
+     "force": {
+      "default": false,
+      "description": "Needed for notes the user wrote: only if the user asked to delete these notes",
+      "type": "boolean"
      }
     },
     "required": [

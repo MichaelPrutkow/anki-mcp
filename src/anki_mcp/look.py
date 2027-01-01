@@ -187,6 +187,7 @@ async def _locator(a: App):
     return locate
 
 
+MAX_FROM_ANKI = 60  # notes of a search on one preview
 SHOW = (
     "true: also open the page with all cards in the user's browser. For cards that are ready for the user to "
     "look at, where you cannot put the pictures into your reply"
@@ -243,6 +244,7 @@ async def draft_preview(
     a = app(ctx)
     if (draft_id is None) == (query is None):
         raise ToolError("Pass a draft_id, or a query for notes that are in Anki.")
+    left_out = 0
     shown: list[tuple[str, str, dict[str, str]]] = []  # what the card is called, its note type, its fields
     if draft_id is not None:
         draft = a.drafts.load(draft_id)
@@ -251,7 +253,8 @@ async def draft_preview(
         shown = [(f"#{c.n}", c.note_type, c.fields) for c in draft.cards if cards is None or c.n in cards]
         name = f"cards-{draft_id}"
     else:
-        ids = sorted(await a.anki.invoke("findNotes", query=query))[:60]
+        matches = sorted(await a.anki.invoke("findNotes", query=query))
+        ids = matches[:MAX_FROM_ANKI]
         infos = [info for info in await a.anki.invoke("notesInfo", notes=ids) if info] if ids else []
         if not infos:
             raise ToolError(f"No notes match '{query}'.")
@@ -259,6 +262,7 @@ async def draft_preview(
             number = numbering.find(info)
             fields = {field: value["value"] for field, value in info["fields"].items()}
             shown.append((f"#{number[1]}" if number else f"note {info['noteId']}", info["modelName"], fields))
+        left_out = len(matches) - len(ids)
         name = "cards-in-anki"
     await a.note_types.all()
     models = await _models(a, {note_type for _, note_type, _ in shown})
@@ -277,6 +281,10 @@ async def draft_preview(
         raise ToolError("None of these cards can be shown as a picture: image occlusion cards have draft_show.")
     made_sheets = await preview.sheets(list(groups.items()), await _locator(a), a.images.previews, name, a.data, night)
     intro = [f"{count(len(shown) - len(skipped), 'card')} as on a phone, 375 px wide{', dark mode' if night else ''}."]
+    if left_out:
+        intro.append(
+            f"Only the first {MAX_FROM_ANKI} of {MAX_FROM_ANKI + left_out} notes that match: narrow the query for the others."
+        )
     if skipped:
         intro.append(f"Not shown, image occlusion or a note type that is gone: {', '.join(skipped)}.")
     return _answer(made_sheets, intro, await page_line(made_sheets.page, show))

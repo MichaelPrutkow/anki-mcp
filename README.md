@@ -41,7 +41,7 @@ even with pictures where it makes sense! Change them later and the review histor
 - **Without Anki:** no Anki in reach, as in a cloud session or with only a phone? The cards come as an
   `.apkg` file. A later file from the same cards updates them and keeps the progress.
 - **Weak cards:** finds cards that keep failing and rewrites them. Review history is kept.
-- **Exam prep:** `/anki:exam-prep` turns a whole course into one deck. It reads every past exam, exercise
+- **Exam prep:** ask for a deck on a whole course, or type `/anki:exam-prep`. It reads every past exam, exercise
   sheet and lecture, plans the deck backward from what the exams ask, writes it chapter by chapter and
   checks it in six separate passes. You approve the plan before any card is written.
 - **Parallel sessions:** several sessions can write to the same collection at once, also while you review.
@@ -95,7 +95,7 @@ Just prompt it and the matching skill is picked on its own. A slash command forc
 | `/anki:create-cards` | cards from any material |
 | `/anki:visuals` | graphs, PDF figures, plots, image occlusion |
 | `/anki:improve-cards` | fixing weak cards, search, delete, undo |
-| `/anki:exam-prep` | a whole course as a deck planned from the past exams (slash command only) |
+| `/anki:exam-prep` | a whole course as a deck planned from the past exams (also when you just ask for it) |
 | `/anki:check-setup` | checking the installation |
 
 ## Tools

@@ -232,13 +232,19 @@ async def test_text_cards_are_edited_as_text(client: Client, anki: FakeAnki) -> 
 
 async def test_rule_errors_keep_cards_out_of_the_draft(client: Client, anki: FakeAnki) -> None:
     long = " ".join(["word"] * 46)
-    text = await fails(client, "draft_add", cards_text=f"## basic\nFront: {long}?\nBack: **x**", deck="Math")
-    assert "Front has 46 words, at most 45: split the card or move the rest into Explain" in text
+    broken = "## basic\nFront: Why is \\frac{1}{2} small?\nBack: **x**"
+    text = await fails(client, "draft_add", cards_text=broken, deck="Math")
+    assert "LaTeX outside a formula" in text
     assert await call(client, "draft_show") == "No open drafts."
 
     draft = draft_id(await call(client, "draft_add", cards_text=TEXT, deck="Math"))
-    text = await fails(client, "draft_edit", draft_id=draft, edits=[{"card": 1, "fields": {"Front": long}}])
-    assert "Nothing was changed" in text and "Front has 46 words" in text
+    edit = {"card": 1, "fields": {"Front": "Why is \\frac{1}{2} small?"}}
+    text = await fails(client, "draft_edit", draft_id=draft, edits=[edit])
+    assert "Nothing was changed" in text and "LaTeX outside a formula" in text
+
+    # a long card is the user's choice
+    text = await call(client, "draft_add", cards_text=f"## basic\nFront: {long}?\nBack: **x**", deck="Math")
+    assert "Front has 46 words: aim for 20, split the card or move the rest into Explain" in text
 
     hinted = await call(client, "draft_add", cards_text="## basic\nFront: Is a heap a tree?\nBack: Yes.", deck="Math")
     assert "From the card rules" in hinted and "a yes/no question is a coin flip" in hinted
@@ -260,7 +266,7 @@ async def test_a_users_own_note_types_keep_working(client: Client, anki: FakeAnk
     assert "'## basic' means Basic and '## cloze' means Cloze" in own
     long = " ".join(["word"] * 46)
     text = await call(client, "draft_add", cards_text=f"## basic\nFront: {long}?\nBack: Because it is.", deck="Math")
-    assert "#1 Basic\n" in text and "Front has 46 words, at most 45: split the card" in text  # a hint there, no error
+    assert "#1 Basic\n" in text and "Front has 46 words: aim for 20, split the card" in text
     await call(client, "draft_commit", draft_id=draft_id(text), confirm=False)
     assert not anki.imported and "Basic (Explain)" not in note_types(anki)
 
@@ -512,6 +518,13 @@ async def test_notes_in_anki_are_shown_in_their_own_note_types(
     stock = next(page for page in camera if STOCK_CSS in page)
     assert "alert(1)" not in stock and "onerror" not in stock and "example.com" not in stock and "<b>So.</b>" in stock
     assert "No notes match" in await fails(client, "draft_preview", query="deck:Nowhere")
+
+
+async def test_a_preview_of_a_search_says_what_it_leaves_out(client: Client, anki: FakeAnki, camera: list[str]) -> None:
+    for i in range(61):
+        anki.add_user_note(f"Why {i}?", "So.")
+    text = texts(await client.call_tool("draft_preview", {"query": "deck:*"}))
+    assert "60 cards as on a phone" in text and "Only the first 60 of 61 notes that match" in text
 
 
 async def test_without_a_browser_the_page_is_still_written(

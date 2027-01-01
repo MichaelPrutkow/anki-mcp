@@ -32,6 +32,8 @@ Exam: where it was asked
 - `anki-state.json` appears next to the cards. It remembers what Anki got, so keep it with the files and leave it alone.
 - Write down choices that shape the deck in `decisions.md`: what you decided, why, and what you rejected. The user can read there how the deck came about, and you stay consistent in a later chat.
 
+Whether you write such a deck alone or hand parts of it to agents is up to you; `anki:card-writer`, `anki:card-reviewer` and `anki:visual-designer` know this format. Tell the user the size before you start several. Give each writer a file and a range of numbers of its own, and let someone check the cards who did not write them.
+
 If you cannot write files on the user's computer, keep one draft per chapter instead and commit them in the order of the course.
 
 ## From the files into Anki

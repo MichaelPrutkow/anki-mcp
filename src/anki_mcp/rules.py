@@ -13,9 +13,7 @@ from dataclasses import dataclass
 from anki_mcp.cardtext import Card, bold, cloze_spans, code_blocks, formulas, pictures, plain, to_html, words
 
 LINE, LINES = 40, 14  # characters and lines of code that fit on a phone
-# Words that are fine, and words from which it is an error. Aim for about 20 on each side.
-LIMITS = {"Explain": (75, 90)}
-SIDE = (32, 45)
+SIDE, EXPLAIN = 32, 75  # words from which there is a hint. Aim for about 20 on each side
 ANSWER = 12  # words of the bold short answer. In 1,000 good cards the median is 5, nine in ten have at most 11
 GAPS, GAP = 3, 8  # gaps on a note, and words in one
 SIMILAR = 0.84  # difflib ratio from which two questions count as the same
@@ -81,8 +79,8 @@ def check(
 ) -> list[Finding]:
     """What is wrong with one card. 'names' are the fields of its note type, the question first.
 
-    strict: the card is in the plugin's design, which is made for short cards. There a side that is too long or a
-    line of code that is too wide is an error. In a note type of the user's it is a hint: they may want it that way.
+    An error is a card that would be broken in Anki. That one is long or its code wide is a hint: the user may want
+    it that way. strict: the card is in the plugin's design, so its habits, such as a bold answer, are looked at too.
     """
     found: list[Finding] = []
     label = label or card.label
@@ -92,9 +90,6 @@ def check(
 
     def look(text: str, code: str = "") -> None:
         found.append(Finding(label, "check", text, code))
-
-    def over(text: str, code: str = "") -> None:
-        error(text) if strict else look(text, code)
 
     first = names[0]
     second = "Back" if "Back" in names else names[1] if len(names) > 1 else ""
@@ -106,20 +101,17 @@ def check(
     shown = {name: text for name, text in card.fields.items() if name not in NOT_SHOWN}
     for name, text in shown.items():
         n = words(text)
-        fine, most = LIMITS.get(name, SIDE)
         if name in (first, second, "Explain"):
             where = "split the card or move the rest into Explain" if strict and name != "Explain" else "split the card"
             code = {first: "LONG_QUESTION", second: "LONG_ANSWER"}.get(name, "")
-            if n > most:
-                over(f"{name} has {n} words, at most {most}: {where}", code)
-            elif n > fine:
-                look(f"{name} has {n} words: aim for 20, {where}" if code else f"Explain has {n} words", code)
+            if n > (EXPLAIN if name == "Explain" else SIDE):
+                look(f"{name} has {n} words: " + (f"aim for 20, {where}" if code else where), code)
         if text.count("```") % 2:
             error(f"{name}: a code block is never closed, it needs a line with ``` at its end")
         for language, source in code_blocks(text):
             lines = re.sub(r"\{\{c\d+::|\}\}|\*\*|==", "", source).split("\n")
             if (longest := max(map(len, lines))) > LINE:
-                over(
+                look(
                     f"{name}: a line of {language or 'code'} has {longest} characters, a phone shows {LINE}: break "
                     "it after an operator or shorten the names"
                 )

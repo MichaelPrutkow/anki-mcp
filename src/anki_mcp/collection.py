@@ -990,11 +990,15 @@ async def organize_notes(
 async def delete_notes(
     ctx: Ctx,
     note_ids: Annotated[list[int], Field(min_length=1, max_length=100)],
+    force: Annotated[
+        bool, Field(description="Needed for notes the user wrote: only if the user asked to delete these notes")
+    ] = False,
 ) -> str:
-    """Delete notes created by this plugin. Their review history is lost for good.
+    """Delete notes. Their review history is lost for good.
 
-    Only for cards that should not exist at all; fix wrong cards with update_notes instead. The user confirms in a
-    dialog where their client can show one. Returns a batch id: undo adds the notes back with their fields, tags and
+    Only for cards that should not exist at all; fix wrong cards with update_notes instead. Notes not created by this
+    plugin need force=true: only if the user asked to delete them. The user confirms in a dialog where their client
+    can show one. Returns a batch id: undo adds the notes back with their fields, tags and
     deck, but without the review history.
     """
     a = app(ctx)
@@ -1002,24 +1006,25 @@ async def delete_notes(
     infos = await a.anki.invoke("notesInfo", notes=note_ids)
     missing = [nid for nid, info in zip(note_ids, infos, strict=True) if not info]
     foreign = [nid for nid, info in zip(note_ids, infos, strict=True) if info and CREATED_TAG not in info["tags"]]
-    if missing or foreign:
+    if missing or (foreign and not force):
         lines = ["Nothing was deleted."]
         if missing:
             lines.append(f"No such notes: {missing}")
-        if foreign:
+        if foreign and not force:
             lines.append(
-                f"Written by the user, so this plugin does not delete them: {foreign}. The user can do it in Anki's "
-                "Browse window, or organize_notes suspends them with force=true."
+                f"Written by the user: {foreign}. If they asked to delete these, call again with force=true; "
+                "otherwise ask them first. organize_notes suspends notes instead, which loses nothing."
             )
         raise ToolError("\n".join(lines))
     shown = [numbering.title(info) for info in infos[:MAX_SHOWN]]
     if len(infos) > MAX_SHOWN:
         shown.append(f"and {len(infos) - MAX_SHOWN} more")
+    own = f", {len(foreign)} of them written by you" if foreign else ""
     await confirm(
         ctx,
-        "delete",
-        f"Delete {count(len(note_ids), 'note')} from Anki? Their review history is lost for good; undo brings back "
-        "only the content.\n" + "\n".join(f"- {line}" for line in shown),
+        "delete own" if foreign else "delete",  # "don't ask again" for the plugin's notes does not cover the user's
+        f"Delete {count(len(note_ids), 'note')} from Anki{own}? Their review history is lost for good; undo brings "
+        "back only the content.\n" + "\n".join(f"- {line}" for line in shown),
         about=str(note_ids),
     )
     batch_id, left, reason, _ = await remove_notes(a, infos)

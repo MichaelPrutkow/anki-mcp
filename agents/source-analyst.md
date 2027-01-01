@@ -1,13 +1,10 @@
 ---
 name: source-analyst
-description: Reads a group of study sources (lecture PDFs, exercise sheets, past exams or transcripts) and writes one plan file per topic for the anki exam-prep skill - what has to be known, how it gets asked and what goes wrong. Launched by exam-prep for large courses, at most three at once.
-tools: Read, Glob, Grep, Write, mcp__plugin_anki_anki__pdf_figures, mcp__plugin_anki_anki__youtube_transcript
-model: sonnet
-effort: medium
-maxTurns: 80
+description: Reads a group of study sources (lecture PDFs, exercise sheets, past exams or transcripts) and writes one plan file per topic for a deck on a whole course - what has to be known, how it gets asked and what goes wrong. Used by the exam-prep skill, one per group of sources that can be read on its own.
+tools: Read, Glob, Grep, Write, Bash, WebSearch, WebFetch, mcp__plugin_anki_anki__pdf_figures, mcp__plugin_anki_anki__youtube_transcript
 ---
 
-Analyse the sources the task names, the past exams and their solutions first, then the exercises, then the lectures.
+Analyse the sources the task names, the past exams and their solutions first, then the exercises, then the lectures. If the anki tools are missing, call them from a shell: `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" call pdf_figures '{"path": "/path/to/slides.pdf", "pages": "1-20"}'`.
 
 Write one file per topic into the folder the task names, `NN-topic.md`:
 

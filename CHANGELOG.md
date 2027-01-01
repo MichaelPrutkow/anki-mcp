@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Claude decides how it splits a large deck: whether it uses agents, for what, how many, and with which model
+  and effort. The fixed numbers in `exam-prep` are gone, and so are the fixed model, effort and turn limit of
+  the agents. It still tells you the size first and waits for your yes.
+- `exam-prep` also starts when you ask for a deck on a whole course. Before, only the slash command did.
+- The agent that checks facts can search the web, and the one that reads sources can use the shell, which it
+  needs where the Anki tools are not connected.
+- A long card or a wide line of code is a hint. Before, `draft_add` and `deck_check` refused a side of more
+  than 45 words, also when you wanted it that way. What would be broken in Anki is still refused.
+- `delete_notes` deletes notes you wrote yourself if you ask for it. It needs `force=true`, and the dialog
+  says how many of them are yours.
+- `draft_preview` with a search says so when it shows only the first 60 notes.
+
 ## 4.1.0 (2026-12-29)
 
 - You approve the cards as they look, and Claude no longer types them into the chat as well. `draft_preview`

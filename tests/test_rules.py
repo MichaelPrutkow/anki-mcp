@@ -53,12 +53,6 @@ def test_the_example_cards_break_no_rule() -> None:
     [
         (basic("", "x"), "Front is empty"),
         (basic("Why?", " "), "Back is empty"),
-        (basic(LONG, "**x**"), "Front has 46 words, at most 45: split the card or move the rest into Explain"),
-        (basic("Why?", "**x**", Explain=" ".join(["word"] * 91)), "Explain has 91 words, at most 90: split the card"),
-        (
-            basic("What prints?\n```python\n" + "x" * 41 + "\n```", "**x**"),
-            "Front: a line of python has 41 characters, a phone shows 40: break it after an operator or shorten the names",
-        ),
         (basic("What prints?\n```python\nx = 1", "**x**"), "Front: a code block is never closed"),
         (
             basic(r"Why is \frac{1}{2} small?", "**x**"),
@@ -81,10 +75,10 @@ def test_a_missing_picture_is_an_error_where_pictures_can_be_looked_up() -> None
     assert errors(card) == []
 
 
-def test_limits_are_hints_in_a_note_type_of_the_users() -> None:
+def test_a_note_type_of_the_users_is_judged_less() -> None:
     card = basic(LONG, "**x**")
     assert errors(card, strict=False) == []
-    assert hints(card, strict=False) == ["Front has 46 words, at most 45: split the card"]
+    assert hints(card, strict=False) == ["Front has 46 words: aim for 20, split the card"]
     # without a bold answer only a list is worth a word there: their cards were not written for the design
     assert hints(basic("What are the Baltic states?", "Estonia, Latvia, Lithuania"), strict=False) == [
         "the answer reads like a list: give every item a card of its own"
@@ -98,6 +92,12 @@ def test_limits_are_hints_in_a_note_type_of_the_users() -> None:
     ("card", "said"),
     [
         (basic(" ".join(["word"] * 33) + "?", "**x**"), "Front has 33 words: aim for 20"),
+        (basic(LONG, "**x**"), "Front has 46 words: aim for 20, split the card or move the rest into Explain"),
+        (basic("Why?", "**x**", Explain=" ".join(["word"] * 91)), "Explain has 91 words: split the card"),
+        (
+            basic("What prints?\n```python\n" + "x" * 41 + "\n```", "**x**"),
+            "Front: a line of python has 41 characters, a phone shows 40: break it after an operator or shorten the names",
+        ),
         (basic("Why?", "It just is."), "no bold short answer on the back"),
         (basic("Why?", "**a** and **b** and **c**"), "more than two bold parts on the back"),
         (basic("Why?", "**" + " ".join(["word"] * 13) + "**"), "the short answer has 13 words"),
